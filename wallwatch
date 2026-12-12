@@ -208,13 +208,19 @@ def feed_default():
 
 class Feed:
     def __init__(self):
-        self.where = ''; self.at = 0; self.n = 0; self.ips = set(); self.starts = []; self.ends = []; self.v6 = []; self.err = ''
+        self.last_get = 0; self.where = ''; self.at = 0; self.n = 0; self.ips = set(); self.starts = []; self.ends = []; self.v6 = []; self.err = ''
 
     def load(self, where):
         where = where.strip()
         if not where: return
         try:
             if re.match(r'^https?://', where):
+                wait = self.last_get + FEED_MIN_INTERVAL - time.time()
+                if wait > 0:
+                    self.err = T(f'téléchargement refusé : le prochain est possible dans {int(wait) + 1} s (au plus un toutes les {FEED_MIN_INTERVAL} s)',
+                                 f'download refused: next one possible in {int(wait) + 1} s (at most one every {FEED_MIN_INTERVAL} s)')
+                    return
+                self.last_get = time.time()
                 req = urllib.request.Request(where, headers={'User-Agent': 'wallwatch/' + VERSION})
                 with urllib.request.urlopen(req, timeout=30) as r: txt = r.read().decode('utf-8', 'replace')
             else:
@@ -419,6 +425,7 @@ def spark(vals, width=30):
 
 # ── views ────────────────────────────────────────────────────────────────────
 TRUSTED = '/etc/wallwatch/trusted'
+FEED_MIN_INTERVAL = 60     # seconds between two downloads of a list from a URL (a local file is not limited)
 KIND_ORDER = [T('inondation', 'flood'), T('balayage', 'port scan'), T('force brute', 'brute force'),
               T('répété', 'repeated'), T('sondage', 'probe'), T('usage du service', 'service use'),
               T('confiance', 'trusted')]
@@ -739,6 +746,20 @@ def about_lines():
         (T('  · détail par source : capture filtrée dans le noyau, budget CPU fixe ; sous inondation,',
            '  · per-source detail: kernel-filtered capture, fixed CPU budget; under a flood'), ''),
         (T('    échantillonné et signalé dans l\'en-tête (« 1 paquet sur N »)', '    it is sampled and the header says so ("1 packet in N")'), ''), ('', ''),
+        (T('Liste d\'adresses', 'Address list'), 'title'),
+        (T("  · chargée seulement à la main (touche F ou --feed) : jamais d'elle-même",
+           '  · loaded by hand only (key F or --feed): never on its own'), ''),
+        (T(f'  · depuis une adresse web : au plus un téléchargement toutes les {FEED_MIN_INTERVAL} s',
+           f'  · from a URL: at most one download every {FEED_MIN_INTERVAL} s'), ''), ('', ''),
+        (T('Origine', 'Origin'), 'title'),
+        (T('  wallwatch est issu du projet clone-DDOS (clone-ddos.org), un projet collaboratif et ouvert sur les abus',
+           '  wallwatch comes from the clone-DDOS project (clone-ddos.org), a collaborative, open project on Internet'), ''),
+        (T("  d'Internet : des sondes observent les attaques qui frappent les serveurs, et ce qu'elles voient est publié",
+           '  abuse: probes watch the attacks that hit servers, and what they see is published as shared lists of'), ''),
+        (T("  sous forme de listes partagées d'adresses abusives.", '  abusive addresses.'), ''),
+        (T('  wallwatch apporte la même vue sur votre propre serveur, en lecture seule. Il fonctionne seul, sans compte,',
+           '  wallwatch brings the same view to your own server, read only. It works on its own, without an account,'), ''),
+        (T("  et n'envoie rien à clone-DDOS.", '  and sends nothing to clone-DDOS.'), ''), ('', ''),
         (T('Licence', 'License'), 'title'),
         ('  Apache License 2.0 — © 2026 AIC Ingénierie', ''),
         (T('  « wallwatch » est un nom d\'AIC Ingénierie, non couvert par la licence.', '  "wallwatch" is a name of AIC Ingénierie, not covered by the license.'), ''),

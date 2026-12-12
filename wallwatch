@@ -573,8 +573,8 @@ def header(st, show_priv=True):
           (T(f" (dont {st.seen_priv * f:,.0f} tentatives de {npriv} adresses privées : V pour les voir)",
              f" (of which {st.seen_priv * f:,.0f} attempts from {npriv} private addresses: V to see them)").replace(',', ' ') if npriv and not show_priv else '') +
           (T(f" · détail : 1 paquet sur {f:.0f}", f" · detail: 1 packet in {f:.0f}") if f > 1.05 else '') +
-          (T(f" · liste : {pct(*coverage_attacks(st, show_priv)).strip()} des sources attaquantes",
-             f" · list: {pct(*coverage_attacks(st, show_priv)).strip()} of attacking sources") if st.feed.n else
+          (T(f" · attaquants déjà dans la liste : {coverage_attacks(st, show_priv)[0]} sur {coverage_attacks(st, show_priv)[1]} ({pct(*coverage_attacks(st, show_priv)).strip()})",
+             f" · attackers already in the list: {coverage_attacks(st, show_priv)[0]} of {coverage_attacks(st, show_priv)[1]} ({pct(*coverage_attacks(st, show_priv)).strip()})") if st.feed.n else
            (T(' · liste : erreur (page 3)', ' · list: error (page 3)') if st.feed.err else T(' · aucune liste (F)', ' · no list (F)'))) +
           (T(f" · SYN cookies {syncook}", f" · SYN cookies {syncook}") if syncook else '') +
           (T(f" · connexions perdues {ldrop}", f" · dropped connections {ldrop}") if ldrop else ''))
@@ -610,8 +610,8 @@ def closing(st):
         if r[0]: print(f'  {k:<27}{r[0]:>9}{r[2]:>10}' + (f'{pct(r[1], r[0]):>12}' if st.feed.n else ''))
     if st.feed.n:
         a, b = coverage_attacks(st, False)
-        print(T(f'\n  liste : {re.sub(r"/v1/[0-9a-f]{34}", "/v1/…", st.feed.where)} ({st.feed.n} entrées) — {pct(a, b).strip()} des sources attaquantes y figuraient ; {len(unl)} attaques absentes',
-                f'\n  list: {re.sub(r"/v1/[0-9a-f]{34}", "/v1/…", st.feed.where)} ({st.feed.n} entries) — {pct(a, b).strip()} of attacking sources were in it; {len(unl)} attacks not in it'))
+        print(T(f'\n  liste : {re.sub(r"/v1/[0-9a-f]{34}", "/v1/…", st.feed.where)} ({st.feed.n} entrées) — attaquants qui y figuraient déjà : {a} sur {b} ({pct(a, b).strip()}) ; absents : {len(unl)}',
+                f'\n  list: {re.sub(r"/v1/[0-9a-f]{34}", "/v1/…", st.feed.where)} ({st.feed.n} entries) — attackers already in it: {a} of {b} ({pct(a, b).strip()}); not in it: {len(unl)}'))
     print(); print(T('  Sources les plus actives', '  Most active sources'))
     for line in rows_sources(st, 'n', False, '')[:10]: print('  ' + ''.join(t for t, _ in line).rstrip())
     print(); print(T('  Ports les plus visés', '  Most targeted ports'))

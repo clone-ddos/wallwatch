@@ -3,6 +3,10 @@
 **Who is knocking on this server, live, in the terminal.** Like `top` or `iftop`, but for incoming connection
 attempts: who tries, on which port, what it looks like, and whether the firewall really stops it.
 
+**It shows the traffic your server really receives, so you can diagnose its exposure and make the corrections it calls
+for**: close a port left open by mistake, restrict a service to the addresses that need it, check that a firewall change
+did what was intended.
+
 ![Sources page](docs/screenshots/sources.png)
 
 ## What it is

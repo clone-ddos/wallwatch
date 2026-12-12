@@ -34,6 +34,7 @@ Decided in this order, for each source (counts corrected by the sampling factor)
 | Kind | Rule |
 |---|---|
 | trusted | the address is in `/etc/wallwatch/trusted` |
+| tunnel peer | the address is the other end of one of the machine's WireGuard tunnels (`wg show all endpoints`) |
 | flood | ≥ 100 attempts/s over the last 10 s |
 | port scan | ≥ 10 different ports tried |
 | service use | at most 4 ports, all of them a service that listens, open to everyone, and not a login port |
@@ -41,7 +42,7 @@ Decided in this order, for each source (counts corrected by the sampling factor)
 | repeated | ≥ 20 attempts |
 | probe | anything else (a few attempts) |
 
-"Service use" and "trusted" are not attacks: they are left out of the attack figures and of the list rate.
+"Service use", "tunnel peer" and "trusted" are not attacks: they are left out of the attack figures and of the list rate.
 
 ## Target status
 
@@ -55,7 +56,8 @@ For the port, what happens on this machine:
 | no service | nothing listens |
 | no service, closed by firewall | nothing listens and the firewall closes it anyway |
 
-Listening ports come from `/proc/net/tcp`, `tcp6`, `udp`, `udp6`. The firewall view comes from `firewall-cmd`
+Listening ports come from `/proc/net/tcp`, `tcp6`, `udp`, `udp6`, with the address each program is bound to: a
+service bound only to private addresses (tunnel, LAN) or to loopback is "no service" for a public source. The firewall view comes from `firewall-cmd`
 (active zones, services, ports, rich rules), read at start and every 2 minutes. Without firewalld, only
 "service reachable" / "no service" are shown.
 

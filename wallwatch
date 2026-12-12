@@ -107,8 +107,18 @@ def kstats(s):
 
 
 # ── what the machine exposes ─────────────────────────────────────────────────
+def _proc_addr(h):
+    # address as written in /proc/net/tcp*: IPv4 = 8 hex digits little-endian, IPv6 = 4 little-endian words
+    b = bytes.fromhex(h)
+    if len(b) == 4: return ipaddress.ip_address(b[::-1])
+    return ipaddress.ip_address(b''.join(b[i:i + 4][::-1] for i in range(0, 16, 4)))
+
+
 def listening():
-    ports = {'tcp': set(), 'udp': set()}
+    # {proto: {port: 'any' | 'inside' | 'lo'}}: 'any' = bound to every address or to a public one (reachable from
+    # the Internet), 'inside' = bound only to private addresses (tunnels, LAN), 'lo' = loopback only
+    rank = {'lo': 0, 'inside': 1, 'any': 2}
+    ports = {'tcp': {}, 'udp': {}}
     for proto, files in (('tcp', ('/proc/net/tcp', '/proc/net/tcp6')), ('udp', ('/proc/net/udp', '/proc/net/udp6'))):
         for f in files:
             try:
@@ -116,7 +126,12 @@ def listening():
                     x = l.split()
                     if proto == 'tcp' and x[3] != '0A': continue
                     if proto == 'udp' and x[2].endswith(':0000') is False: continue
-                    ports[proto].add(int(x[1].rsplit(':', 1)[1], 16))
+                    a, pt = x[1].rsplit(':', 1); pt = int(pt, 16)
+                    try:
+                        ad = _proc_addr(a)
+                        lvl = 'any' if ad.is_unspecified or ad.is_global else 'lo' if ad.is_loopback else 'inside'
+                    except ValueError: lvl = 'any'
+                    if rank[lvl] > rank.get(ports[proto].get(pt), -1): ports[proto][pt] = lvl
             except (OSError, IndexError, ValueError): pass
     return ports
 
@@ -165,6 +180,16 @@ def local_addrs():
         m = re.search(r'inet6? ([0-9a-f.:]+)/', l)
         if m: a.add(m.group(1))
     return a
+
+
+def wg_peers():
+    # endpoints of this machine's WireGuard tunnels: the other end of a tunnel is not an attacker
+    out = set()
+    for l in sh('wg', 'show', 'all', 'endpoints').splitlines():
+        x = l.split()
+        if len(x) >= 3 and x[2] != '(none)':
+            out.add(x[2].rsplit(':', 1)[0].strip('[]'))
+    return out
 
 
 def eph_range():
@@ -280,7 +305,7 @@ class State:
         self.seen = 0; self.seen_priv = 0; self.read = 0; self.exact = 0; self.dropped = 0
         self.hist = deque(maxlen=10)            # (time, exact total, rx total) for the per-second rates
         self.rate = deque(maxlen=120)           # (exact attempts per second)
-        self.listen = listening(); self.fw = fw_open(); self.local = local_addrs(); self.eph = eph_range()
+        self.listen = listening(); self.fw = fw_open(); self.local = local_addrs(); self.eph = eph_range(); self.peers = wg_peers()
         self.rxrate = 0; self.atrate = 0; self.feed = Feed(); self.covcache = None; self.peak = (0, 0)
         self.eff = deque(maxlen=24 * 60); self.eff_next = (int(time.time()) // EFF_STEP + 1) * EFF_STEP
         self.trusted = Feed(); self.trusted_mt = None; self.load_trusted()
@@ -308,9 +333,14 @@ class State:
         self.seen += 1
         if private(ip): self.seen_priv += 1
 
-    def target(self, proto, port):
+    def listens(self, proto, port, inside=False):
+        # does a program answer on this port for this kind of source (inside = private source: tunnel, LAN)?
+        lvl = self.listen.get(proto, {}).get(port)
+        return lvl == 'any' or (inside and lvl == 'inside')
+
+    def target(self, proto, port, inside=False):
         if proto == 'icmp': return ('ping', 'dim')
-        if port not in self.listen.get(proto, ()):
+        if not self.listens(proto, port, inside):
             if self.fw is not None and (proto, port) not in self.fw:
                 return (T('aucun service, fermé par le pare-feu', 'no service, closed by firewall'), 'dim')
             return (T('aucun service', 'no service'), 'dim')
@@ -320,12 +350,13 @@ class State:
 
     def kind(self, s, now, ip=None):
         if ip is not None and self.trusted.has(ip): return (T('confiance', 'trusted'), 'dim')
+        if ip is not None and ip in self.peers: return (T('pair de tunnel', 'tunnel peer'), 'dim')
         rate = len([t for t in s.recent if t > now - 10]) / 10 * self.factor()
         nports = len(s.ports)
         if rate >= 100: return (T('inondation', 'flood'), 'bad')
         if nports >= 10: return (T('balayage', 'port scan'), 'bad')
         hot = s.ports.most_common(1)[0]
-        if nports <= 4 and all(pp != 'icmp' and nn not in AUTH_PORTS and nn in self.listen.get(pp, ())
+        if nports <= 4 and all(pp != 'icmp' and nn not in AUTH_PORTS and self.listens(pp, nn, ip is not None and private(ip))
                                and (self.fw is None or self.fw.get((pp, nn)) == 'all') for pp, nn in s.ports):
             return (T('usage du service', 'service use'), 'dim')
         if hot[0][1] in AUTH_PORTS and hot[0][0] == 'tcp' and hot[1] * self.factor() >= 10: return (T('force brute', 'brute force'), 'bad')
@@ -428,6 +459,12 @@ def fmt_age(sec):
     return f'{sec} s' if sec < 60 else f'{sec // 60} min' if sec < 3600 else f'{sec // 3600} h'
 
 
+def fmt_dur(sec):
+    # session length, precise: 25 s, 16 min, 1 h 38 min
+    sec = int(sec)
+    return fmt_age(sec) if sec < 3600 else f'{sec // 3600} h {sec % 3600 // 60:02d} min'
+
+
 def spark(vals, width=30):
     v = list(vals)[-width:]; top = max(v + [1]); ch = '▁▂▃▄▅▆▇█'
     return ''.join(ch[min(7, int(x / top * 7.99))] for x in v)
@@ -438,7 +475,7 @@ TRUSTED = '/etc/wallwatch/trusted'
 FEED_MIN_INTERVAL = 60     # seconds between two downloads of a list from a URL (a local file is not limited)
 KIND_ORDER = [T('inondation', 'flood'), T('balayage', 'port scan'), T('force brute', 'brute force'),
               T('répété', 'repeated'), T('sondage', 'probe'), T('usage du service', 'service use'),
-              T('confiance', 'trusted')]
+              T('pair de tunnel', 'tunnel peer'), T('confiance', 'trusted')]
 NOT_ATTACK = set(KIND_ORDER[5:])
 SORTS = [('n', T('tentatives', 'attempts')), ('ports', T('ports', 'ports')), ('last', T('dernier', 'last'))]
 
@@ -454,12 +491,12 @@ def rows_sources(st, sort, show_private, flt):
     lines = []
     for ip, s in out:
         (proto, port), _ = s.ports.most_common(1)[0]
-        tgt, tst = st.target(proto, port)
+        tgt, tst = st.target(proto, port, private(ip))
         k, kst = st.kind(s, now, ip)
         pname = 'ping' if proto == 'icmp' else f'{port}/{proto}'
         if len(s.ports) > 1:   # several ports: say how many and what they found, rather than one port
             pname = T(f'{len(s.ports)} ports', f'{len(s.ports)} ports')
-            res = Counter(st.target(pp, nn)[0] for pp, nn in s.ports)
+            res = Counter(st.target(pp, nn, private(ip))[0] for pp, nn in s.ports)
             tgt = ' · '.join(f'{v} {t}' for t, v in res.most_common(3)); tst = 'warn' if res.get(T('service joignable', 'service reachable')) else 'ok'
         lst = ([(T('listée  ', 'listed  '), 'ok') if st.feed.has(ip) else ('        ', '')] if st.feed.n else [])
         lines.append([(f'{ip:<40.40} {s.n:>7} {len(s.ports):>5}  {fmt_age(now - s.last):>6}  ', '')] + lst + [(f'{k:<17} ', kst),
@@ -468,15 +505,27 @@ def rows_sources(st, sort, show_private, flt):
 
 
 def rows_ports(st, show_private, flt):
-    lines = []
-    for (proto, port), n in st.port_n.most_common():
-        srcs = st.port_src[(proto, port)]
-        if not show_private: srcs = {x for x in srcs if not private(x)}
-        if not srcs: continue
+    key = (int(time.time()), show_private, flt, len(st.port_n))
+    if getattr(st, 'portcache', None) and st.portcache[0] == key: return st.portcache[1]
+    r = _rows_ports(st, show_private, flt); st.portcache = (key, r)
+    return r
+
+
+def _rows_ports(st, show_private, flt):
+    # hits and sources counted over the same addresses: public ones, or all of them with V
+    rows = []
+    for (proto, port), srcs in st.port_src.items():
         if flt and flt != str(port): continue
+        if not show_private: srcs = {x for x in srcs if not private(x)}
+        n = sum(st.src[x].ports[(proto, port)] for x in srcs if x in st.src)
+        if n: rows.append((n, proto, port, srcs))
+    rows.sort(key=lambda r: -r[0])
+    lines = []
+    for n, proto, port, srcs in rows:
+        inside = bool(srcs) and all(private(x) for x in srcs)
         try: svc = socket.getservbyport(port, proto) if proto != 'icmp' else 'echo'
         except OSError: svc = ''
-        tgt, tst = st.target(proto, port)
+        tgt, tst = st.target(proto, port, inside)
         pname = 'ping' if proto == 'icmp' else f'{port}/{proto}'
         dist = T('  ← distribué', '  ← distributed') if len(srcs) >= 20 else ''
         lines.append([(f'{pname:<12}{svc[:14]:<15}{n:>8} {len(srcs):>8}   ', ''), (tgt, tst), (dist, 'bad')])
@@ -566,7 +615,7 @@ def header(st, show_priv=True):
     syncook = st.sn.get('TcpExt.SyncookiesSent', 0) - st.sn0.get('TcpExt.SyncookiesSent', 0)
     ldrop = st.sn.get('TcpExt.ListenDrops', 0) - st.sn0.get('TcpExt.ListenDrops', 0)
     f = st.factor()
-    l1 = (f"wallwatch {VERSION} ({BUILD}) — {socket.gethostname()} — " + T('depuis ', 'for ') + fmt_age(up) +
+    l1 = (f"wallwatch {VERSION} ({BUILD}) — {socket.gethostname()} — " + T('depuis ', 'for ') + fmt_dur(up) +
           T(f" — reçu {st.rxrate:,.0f} paq/s — tentatives {per_s:,.0f}/s", f" — in {st.rxrate:,.0f} pkt/s — attempts {per_s:,.0f}/s").replace(',', ' '))
     npriv = sum(1 for ip in st.src if private(ip))
     l2 = (T(f"total {st.seen * f:,.0f} tentatives · {len(st.src):,} sources", f"total {st.seen * f:,.0f} attempts · {len(st.src):,} sources").replace(',', ' ') +
@@ -597,7 +646,7 @@ def closing(st):
     now = time.time(); f = st.factor(); up = now - st.t0
     fmt = lambda t: time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(t))
     print(T('wallwatch — statistiques de la session', 'wallwatch — session statistics') + f'  ({socket.gethostname()}, {VERSION} {BUILD})')
-    print(T(f'  du {fmt(st.t0)} au {fmt(now)} (heure locale) · durée {fmt_age(up)}', f'  from {fmt(st.t0)} to {fmt(now)} (local time) · duration {fmt_age(up)}'))
+    print(T(f'  du {fmt(st.t0)} au {fmt(now)} (heure locale) · durée {fmt_dur(up)}', f'  from {fmt(st.t0)} to {fmt(now)} (local time) · duration {fmt_dur(up)}'))
     pub = [ip for ip in st.src if not private(ip)]
     print(T(f'  {st.seen * f:,.0f} tentatives · {len(pub):,} sources publiques', f'  {st.seen * f:,.0f} attempts · {len(pub):,} public sources').replace(',', ' ') +
           (T(f' (+ {len(st.src) - len(pub)} privées, non comptées ci-dessous)', f' (+ {len(st.src) - len(pub)} private, not counted below)') if len(st.src) > len(pub) else ''))
@@ -676,7 +725,7 @@ def ui(scr, holder=None):
             tick(sock, st)
             nxt += 1
         if time.time() >= nrefresh:   # listening ports every 10 s; firewalld (costly: firewall-cmd) every 2 min
-            st.listen = listening(); st.local = local_addrs(); st.load_trusted(); nrefresh = time.time() + 10; nfw -= 1
+            st.listen = listening(); st.local = local_addrs(); st.peers = wg_peers(); st.load_trusted(); nrefresh = time.time() + 10; nfw -= 1
             if nfw <= 0: st.fw = fw_open(); nfw = 12
         h, w = scr.getmaxyx(); scr.erase()
         if paused and frozen and frozen[0] == (page, sort, priv, flt): l1, l2 = frozen[1]
@@ -705,7 +754,7 @@ def ui(scr, holder=None):
                         f'{s.n} attempts · {len(s.ports)} ports · first {fmt_age(now - s.first)} ago, last {fmt_age(now - s.last)} ago'))
             k, kst = st.kind(s, now, detail); put(6, 0, k, A[kst])
             for r, ((proto, port), n) in enumerate(s.ports.most_common(max(0, vis - 4))):
-                tgt, tst = st.target(proto, port)
+                tgt, tst = st.target(proto, port, private(detail))
                 put(8 + r, 2, f"{('ping' if proto == 'icmp' else f'{port}/{proto}'):<12}{n:>7}  ")
                 put(8 + r, 23, tgt, A[tst])
             put(h - 1, 0, T(' Échap/Entrée retour · Q quitter', ' Esc/Enter back · Q quit').ljust(w), curses.A_REVERSE)
@@ -834,6 +883,8 @@ def about_lines():
     return [
         (f'wallwatch {VERSION} (build {BUILD}) — free edition', 'title'), ('', ''),
         (T('Qui frappe à la porte de ce serveur, en direct.', 'Who is knocking on this server, live.'), 'b'),
+        (T('Il sert à diagnostiquer le trafic réellement reçu par votre serveur, et à apporter les corrections qui s\'imposent.',
+           'It shows the traffic your server really receives, so you can diagnose its exposure and make the corrections it calls for.'), ''),
         (T("Les nouvelles tentatives entrantes (TCP SYN, UDP, ping) regroupées par source et par port, classées",
            'New incoming attempts (TCP SYN, UDP, ping) grouped by source and by port, classified'), ''),
         (T('(balayage, force brute, inondation, sondage, usage normal) et croisées avec les services en écoute',

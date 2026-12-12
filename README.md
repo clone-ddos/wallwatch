@@ -151,7 +151,8 @@ machines removed) by `tools/screens.py`.
 ## Origin
 
 wallwatch comes from the clone-DDOS project (clone-ddos.org), a collaborative, open project on Internet abuse:
-probes watch the attacks that hit servers, and what they see is published as shared lists of abusive addresses.
+network probes located on 3 continents watch the attacks that hit them, and what they see is published as
+shared lists of abusive addresses.
 wallwatch brings the same view to your own server. It works on its own, without an account, and sends nothing.
 
 ## License

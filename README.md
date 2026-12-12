@@ -15,3 +15,7 @@ wallwatch                 full screen (1-2 pages, arrows, Enter detail, S sort, 
 wallwatch --once 30       watch 30 s, print the summary
 wallwatch --lang fr|en
 ```
+
+## License
+
+Free edition: [Apache License 2.0](LICENSE). The name "wallwatch" is not covered by the license (see NOTICE).

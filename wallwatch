@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 the wallwatch authors — see LICENSE and NOTICE
 # =============================================================================
 #  wallwatch — who is knocking on this server, live, in the terminal (like top / iftop)
 #

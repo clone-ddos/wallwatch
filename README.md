@@ -28,8 +28,12 @@ It is **read only**: it changes no firewall rule, no setting, sends nothing anyw
 - **Measure an address list** (blocklist, reputation list): what share of the sources attacking this server are
   already in it, minute by minute.
 
-It is made for **security providers and SOC teams** who log into many servers by SSH and want a quick, honest view
-before deciding anything.
+It is made for **anyone who runs a Linux server** — owner, administrator, hosting customer — and wants to make sure
+it is configured as intended: only the expected ports reachable, the firewall doing its job, no service exposed by
+mistake.
+
+For **security providers and SOC teams**, it helps diagnose a customer's server quickly: one file copied by SSH, a
+live view of what the server really faces, and the corrections to make — before deciding anything.
 
 ## What it does — and what it cannot do
 

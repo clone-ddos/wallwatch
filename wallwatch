@@ -190,7 +190,7 @@ class Src:
 class State:
     def __init__(self):
         self.t0 = time.time(); self.src = {}; self.port_src = {}; self.port_n = Counter()
-        self.seen = 0; self.read = 0; self.exact = 0; self.dropped = 0
+        self.seen = 0; self.seen_priv = 0; self.read = 0; self.exact = 0; self.dropped = 0
         self.hist = deque(maxlen=10)            # (time, exact total, rx total) for the per-second rates
         self.rate = deque(maxlen=120)           # (exact attempts per second)
         self.listen = listening(); self.fw = fw_open(); self.local = local_addrs(); self.eph = eph_range()
@@ -208,6 +208,7 @@ class State:
         self.port_n[(proto, port)] += 1
         self.port_src.setdefault((proto, port), set()).add(ip)
         self.seen += 1
+        if private(ip): self.seen_priv += 1
 
     def target(self, proto, port):
         if proto == 'icmp': return ('ping', 'dim')
@@ -331,7 +332,7 @@ def rows_ports(st, show_private, flt):
     return lines
 
 
-def header(st):
+def header(st, show_priv=True):
     up = time.time() - st.t0
     per_s = st.atrate
     syncook = st.sn.get('TcpExt.SyncookiesSent', 0) - st.sn0.get('TcpExt.SyncookiesSent', 0)
@@ -339,7 +340,10 @@ def header(st):
     f = st.factor()
     l1 = (f"wallwatch — {socket.gethostname()} — " + T('depuis ', 'for ') + fmt_age(up) +
           T(f" — reçu {st.rxrate:,.0f} paq/s — tentatives {per_s:,.0f}/s", f" — in {st.rxrate:,.0f} pkt/s — attempts {per_s:,.0f}/s").replace(',', ' '))
+    npriv = sum(1 for ip in st.src if private(ip))
     l2 = (T(f"total {st.seen * f:,.0f} tentatives · {len(st.src):,} sources", f"total {st.seen * f:,.0f} attempts · {len(st.src):,} sources").replace(',', ' ') +
+          (T(f" (dont {st.seen_priv * f:,.0f} tentatives de {npriv} adresses privées : V pour les voir)",
+             f" (of which {st.seen_priv * f:,.0f} attempts from {npriv} private addresses: V to see them)").replace(',', ' ') if npriv and not show_priv else '') +
           (T(f" · détail : 1 paquet sur {f:.0f}", f" · detail: 1 packet in {f:.0f}") if f > 1.05 else '') +
           (T(f" · SYN cookies {syncook}", f" · SYN cookies {syncook}") if syncook else '') +
           (T(f" · connexions perdues {ldrop}", f" · dropped connections {ldrop}") if ldrop else ''))
@@ -397,7 +401,7 @@ def ui(scr):
             st.listen = listening(); st.local = local_addrs(); nrefresh = time.time() + 10; nfw -= 1
             if nfw <= 0: st.fw = fw_open(); nfw = 12
         h, w = scr.getmaxyx(); scr.erase()
-        l1, l2 = header(st)
+        l1, l2 = header(st, priv)
         put(0, 0, l1.ljust(w), curses.A_REVERSE | curses.A_BOLD)
         put(1, 0, l2 + '   ' + spark(st.rate, 30), A['title'])
         tabs = [T('1 Sources', '1 Sources'), T('2 Ports', '2 Ports')]
@@ -434,7 +438,10 @@ def ui(scr):
                 for t, stl in line:
                     put(4 + r, x, t, A.get(stl, 0) | (curses.A_REVERSE if page == 0 and top + r == sel else 0)); x += len(t)
             if not body:
-                put(5, 2, T('rien pour l\'instant : les tentatives apparaissent dès qu\'elles arrivent', 'nothing yet: attempts show as soon as they arrive'), A['dim'])
+                hidden = 0 if priv else sum(1 for ip in st.src if private(ip))
+                put(5, 2, T(f'{hidden} source(s) d\'adresses privées (réseau local, tunnels) masquées : appuyez sur V pour les afficher',
+                            f'{hidden} source(s) with private addresses (local network, tunnels) hidden: press V to show them') if hidden else
+                    T('rien pour l\'instant : les tentatives apparaissent dès qu\'elles arrivent', 'nothing yet: attempts show as soon as they arrive'), A['warn' if hidden else 'dim'])
             put(h - 1, 0, T(' 1-2 page · ↑↓ choisir · Entrée détail · T tri · / filtre · V privées · P pause · Q quitter',
                             ' 1-2 page · ↑↓ select · Enter detail · S sort · / filter · V private · P pause · Q quit').ljust(w), curses.A_REVERSE)
         scr.refresh()

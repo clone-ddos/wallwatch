@@ -395,27 +395,25 @@ def ui(scr):
 
     sock = open_capture(); st = State(); kstats(sock)
     page = 0; sort = 0; top = 0; sel = 0; paused = False; priv = False; flt = ''; nxt = time.time() + 1
-    nrefresh = time.time() + 10; nfw = 12; detail = None
+    nrefresh = time.time() + 10; nfw = 12; detail = None; frozen = None
     while True:
-        if not paused:
-            pump(sock, st, time.time() + 0.1 * CPU_BUDGET)
-        else:
-            kstats(sock)
+        pump(sock, st, time.time() + 0.1 * CPU_BUDGET)    # always: the pause only freezes the screen
         if time.time() >= nxt:
-            if not paused: tick(sock, st)
+            tick(sock, st)
             nxt += 1
         if time.time() >= nrefresh:   # listening ports every 10 s; firewalld (costly: firewall-cmd) every 2 min
             st.listen = listening(); st.local = local_addrs(); nrefresh = time.time() + 10; nfw -= 1
             if nfw <= 0: st.fw = fw_open(); nfw = 12
         h, w = scr.getmaxyx(); scr.erase()
-        l1, l2 = header(st, priv)
+        if paused and frozen and frozen[0] == (page, sort, priv, flt): l1, l2 = frozen[1]
+        else: l1, l2 = header(st, priv)
         put(0, 0, l1.ljust(w), curses.A_REVERSE | curses.A_BOLD)
         put(1, 0, l2 + '   ' + spark(st.rate, 30), A['title'])
         tabs = [T('1 Sources', '1 Sources'), T('2 Ports', '2 Ports')]
         x = 0
         for i, t in enumerate(tabs): put(2, x, f' {t} ', curses.A_REVERSE if i == page else A['dim']); x += len(t) + 3
         info = (T('tri : ', 'sort: ') + SORTS[sort][1] if page == 0 else '') + (T(' · filtre : ', ' · filter: ') + flt if flt else '') + \
-               (T(' · privées incluses', ' · private included') if priv else '') + (T(' · PAUSE', ' · PAUSED') if paused else '')
+               (T(' · privées incluses', ' · private included') if priv else '') + (T(' · PAUSE : affichage figé, la capture continue', ' · PAUSED: screen frozen, capture goes on') if paused else '')
         put(2, x + 2, info, A['warn'] if paused else A['dim'])
         vis = h - 5
         if detail and detail in st.src:
@@ -436,9 +434,12 @@ def ui(scr):
                        and (not flt or flt in ip or any(flt == str(p) for _, p in s.ports))),
                        key={'n': lambda x: -x[1].n, 'ports': lambda x: (-len(x[1].ports), -x[1].n), 'last': lambda x: -x[1].last}[SORTS[sort][0]])]
                 body = rows_sources(st, SORTS[sort][0], priv, flt)
+                if paused and frozen and frozen[0] == (page, sort, priv, flt): body, ips = frozen[2], frozen[3]
             else:
                 put(3, 0, f"{'Port':<12}{'Service':<15}{T('Tent.', 'Hits'):>8} {'Sources':>8}   {T('Cible', 'Target')}".ljust(w), A['b'])
                 body = rows_ports(st, priv, flt); ips = []
+                if paused and frozen and frozen[0] == (page, sort, priv, flt): body = frozen[2]
+            if paused and not (frozen and frozen[0] == (page, sort, priv, flt)): frozen = ((page, sort, priv, flt), (l1, l2), body, ips)
             sel = max(0, min(sel, len(body) - 1)); top = max(0, min(top, sel)); top = max(top, sel - vis + 1)
             for r, line in enumerate(body[top:top + vis]):
                 x = 0
@@ -461,7 +462,7 @@ def ui(scr):
         if k in (ord('1'), ord('2')): page = k - ord('1'); sel = top = 0
         elif k == 9: page = 1 - page; sel = top = 0
         elif k in (ord('t'), ord('T'), ord('s'), ord('S')): sort = (sort + 1) % len(SORTS)
-        elif k in (ord('p'), ord('P'), ord(' ')): paused = not paused
+        elif k in (ord('p'), ord('P'), ord(' ')): paused = not paused; frozen = None
         elif k in (ord('v'), ord('V')): priv = not priv
         elif k == curses.KEY_DOWN: sel += 1
         elif k == curses.KEY_UP: sel -= 1

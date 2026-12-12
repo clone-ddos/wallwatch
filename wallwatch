@@ -21,6 +21,17 @@ import bisect, ctypes, ipaddress, os, re, select, socket, struct, subprocess, sy
 from collections import Counter, deque
 
 VERSION = '0.1.0'
+
+
+def _build():
+    # fingerprint of this very file: two copies show the same build only if they are identical
+    try:
+        import hashlib
+        return hashlib.sha256(open(os.path.realpath(sys.argv[0]), 'rb').read()).hexdigest()[:7]
+    except OSError: return '?'
+
+
+BUILD = _build()
 CPU_BUDGET = 0.25          # share of one core given to reading packets
 MAX_SOURCES = 50000
 WINDOW = 300               # "recent" = last 5 minutes
@@ -529,7 +540,7 @@ def header(st, show_priv=True):
     syncook = st.sn.get('TcpExt.SyncookiesSent', 0) - st.sn0.get('TcpExt.SyncookiesSent', 0)
     ldrop = st.sn.get('TcpExt.ListenDrops', 0) - st.sn0.get('TcpExt.ListenDrops', 0)
     f = st.factor()
-    l1 = (f"wallwatch — {socket.gethostname()} — " + T('depuis ', 'for ') + fmt_age(up) +
+    l1 = (f"wallwatch {VERSION} ({BUILD}) — {socket.gethostname()} — " + T('depuis ', 'for ') + fmt_age(up) +
           T(f" — reçu {st.rxrate:,.0f} paq/s — tentatives {per_s:,.0f}/s", f" — in {st.rxrate:,.0f} pkt/s — attempts {per_s:,.0f}/s").replace(',', ' '))
     npriv = sum(1 for ip in st.src if private(ip))
     l2 = (T(f"total {st.seen * f:,.0f} tentatives · {len(st.src):,} sources", f"total {st.seen * f:,.0f} attempts · {len(st.src):,} sources").replace(',', ' ') +
@@ -701,7 +712,7 @@ def ui(scr):
 
 def about_lines():
     return [
-        (f'wallwatch {VERSION} — free edition', 'title'), ('', ''),
+        (f'wallwatch {VERSION} (build {BUILD}) — free edition', 'title'), ('', ''),
         (T('Qui frappe à la porte de ce serveur, en direct.', 'Who is knocking on this server, live.'), 'b'),
         (T("Les nouvelles tentatives entrantes (TCP SYN, UDP, ping) regroupées par source et par port, classées",
            'New incoming attempts (TCP SYN, UDP, ping) grouped by source and by port, classified'), ''),
@@ -800,7 +811,7 @@ def update():
 
 
 def main():
-    if '--version' in args: print(VERSION); return
+    if '--version' in args: print(f'{VERSION} (build {BUILD})'); return
     if '--update' in args:
         if os.geteuid() != 0: print('run it as root'); sys.exit(1)
         sys.exit(update())

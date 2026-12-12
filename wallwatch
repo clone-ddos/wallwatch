@@ -518,10 +518,6 @@ def rows_feed(st, show_priv):
     o.append([(f"{T('attaques (hors usage)', 'attacks (not service use)'):<27.27}{att[0]:>9}{att[1]:>9}{pct(att[1], att[0]):>9}{att[2]:>10}{att[3]:>9}{pct(att[3], att[2]):>9}", 'title')])
     o.append([(f"{T('tout', 'all'):<27}{tot[0]:>9}{tot[1]:>9}{pct(tot[1], tot[0]):>9}{tot[2]:>10}{tot[3]:>9}{pct(tot[3], tot[2]):>9}", 'dim')])
     o.append([])
-    o.append([(T('Sources attaquantes par minute : vert = dans la liste, jaune = absentes',
-                 'Attacking sources per minute: green = in the list, yellow = not in it'), 'title')])
-    o += eff_graph(st)
-    o.append([])
     o.append([(T(f'Attaques absentes de la liste ({len(unl)}), les plus actives', f'Attacks not in the list ({len(unl)}), most active'), 'title')])
     for ip, sr, k in sorted(unl, key=lambda x: -x[1].n)[:15]:
         o.append([(f'  {ip:<40.40}{sr.n:>7}{len(sr.ports):>6}  ', ''), (k, 'warn')])
@@ -531,6 +527,18 @@ def rows_feed(st, show_priv):
         for ip, sr in sorted(benign, key=lambda x: -x[1].n)[:5]:
             (pp, nn), _ = sr.ports.most_common(1)[0]
             o.append([(f'  {ip:<40.40}{sr.n:>7}  {nn}/{pp}', 'dim')])
+    return o
+
+
+def rows_graph(st, width, height):
+    o = []
+    if not st.feed.n:
+        o.append([(T('Aucune liste chargée : touche F (la page 4 montre ensuite son efficacité minute par minute).',
+                     'No list loaded: key F (page 4 then shows its effectiveness minute by minute).'), 'dim')])
+    o.append([(T('Sources attaquantes par minute : vert = dans la liste, jaune = absentes',
+                 'Attacking sources per minute: green = in the list, yellow = not in it'), 'title')])
+    o.append([])
+    o += eff_graph(st, max(10, (width - 10) // 2), max(4, height - 8))
     return o
 
 
@@ -615,7 +623,7 @@ def ui(scr):
         nsrc = sum(1 for ip in st.src if priv or not private(ip))
         nprt = sum(1 for k, v in st.port_src.items() if priv or any(not private(x) for x in v))
         tabs = [f'1 Sources ({nsrc})', f'2 Ports ({nprt})',
-                T('3 Liste', '3 List') + (f' ({pct(*coverage_attacks(st, priv)).strip()})' if st.feed.n else '')]
+                T('3 Liste', '3 List') + (f' ({pct(*coverage_attacks(st, priv)).strip()})' if st.feed.n else ''), T('4 Graphique', '4 Graph')]
         x = 0
         for i, t in enumerate(tabs): put(2, x, f' {t} ', curses.A_REVERSE if i == page else A['dim']); x += len(t) + 3
         info = (T('tri : ', 'sort: ') + SORTS[sort][1] if page == 0 else '') + (T(' · filtre : ', ' · filter: ') + flt if flt else '') + \
@@ -650,8 +658,11 @@ def ui(scr):
                 put(3, 0, f"{'Port':<12}{'Service':<15}{T('Tent.', 'Hits'):>8} {'Sources':>8}   {T('Cible', 'Target')}".ljust(w), A['b'])
                 body = rows_ports(st, priv, flt); ips = []
                 if paused and frozen and frozen[0] == (page, sort, priv, flt): body = frozen[2]
-            else:
+            elif page == 2:
                 body = rows_feed(st, priv); ips = []
+                if paused and frozen and frozen[0] == (page, sort, priv, flt): body = frozen[2]
+            else:
+                body = rows_graph(st, w, vis); ips = []
                 if paused and frozen and frozen[0] == (page, sort, priv, flt): body = frozen[2]
             if paused and not (frozen and frozen[0] == (page, sort, priv, flt)): frozen = ((page, sort, priv, flt), (l1, l2), body, ips)
             sel = max(0, min(sel, len(body) - 1)); top = max(0, min(top, sel)); top = max(top, sel - vis + 1)
@@ -664,8 +675,8 @@ def ui(scr):
                 put(5, 2, T(f'{hidden} source(s) d\'adresses privées (réseau local, tunnels) masquées : appuyez sur V pour les afficher',
                             f'{hidden} source(s) with private addresses (local network, tunnels) hidden: press V to show them') if hidden else
                     T('rien pour l\'instant : les tentatives apparaissent dès qu\'elles arrivent', 'nothing yet: attempts show as soon as they arrive'), A['warn' if hidden else 'dim'])
-            put(h - 1, 0, T(' 1-3 page · ↑↓ choisir · Entrée détail · T tri · / filtre · V privées · P pause · F liste · H aide · A à propos · Q quitter',
-                            ' 1-3 page · ↑↓ select · Enter detail · S sort · / filter · V private · P pause · F list · H help · A about · Q quit').ljust(w), curses.A_REVERSE)
+            put(h - 1, 0, T(' 1-4 page · ↑↓ choisir · Entrée détail · T tri · / filtre · V privées · P pause · F liste · H aide · A à propos · Q quitter',
+                            ' 1-4 page · ↑↓ select · Enter detail · S sort · / filter · V private · P pause · F list · H help · A about · Q quit').ljust(w), curses.A_REVERSE)
         scr.refresh()
         k = scr.getch()
         if k == -1: continue
@@ -680,8 +691,8 @@ def ui(scr):
         if detail:
             if k in (27, 10, 13, curses.KEY_ENTER, curses.KEY_BACKSPACE): detail = None
             continue
-        if k in (ord('1'), ord('2'), ord('3')): page = k - ord('1'); sel = top = 0
-        elif k == 9: page = (page + 1) % 3; sel = top = 0
+        if k in (ord('1'), ord('2'), ord('3'), ord('4')): page = k - ord('1'); sel = top = 0
+        elif k == 9: page = (page + 1) % 4; sel = top = 0
         elif k in (ord('f'), ord('F')):
             d = feed_default() if not st.feed.where else st.feed.where
             q = T(f' liste à charger (adresse web ou fichier) [{re.sub(r"/v1/[0-9a-f]{34}", "/v1/…", d) or "—"}] : ',
@@ -738,9 +749,9 @@ def help_lines():
     return [
         (T('Aide', 'Help'), 'title'), ('', ''),
         (T('Touches', 'Keys'), 'title'),
-        (T('  1 / 2 / 3 / Tab   page Sources / Ports / Liste', '  1 / 2 / 3 / Tab   Sources / Ports / List page'), ''),
-        (T('  F             charger une liste d\'adresses (adresse web ou fichier) : colonne « listée » et taux d\'efficacité (page 3)',
-           '  F             load an address list (URL or file): "listed" column and effectiveness rate (page 3)'), ''),
+        (T('  1 2 3 4 / Tab page Sources / Ports / Liste / Graphique', '  1 2 3 4 / Tab Sources / Ports / List / Graph page'), ''),
+        (T('  F             charger une liste d\'adresses (adresse web ou fichier) : colonne « listée », taux d\'efficacité (page 3), graphique (page 4)',
+           '  F             load an address list (URL or file): "listed" column, effectiveness rate (page 3) and graph (page 4)'), ''),
         (T('  ↑ ↓ PgUp PgDn choisir une ligne', '  ↑ ↓ PgUp PgDn select a line'), ''),
         (T('  Entrée        détail de la source choisie (ports touchés)', '  Enter         detail of the selected source (ports hit)'), ''),
         (T('  T             tri : tentatives, ports, dernier vu', '  S             sort: attempts, ports, last seen'), ''),

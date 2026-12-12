@@ -212,7 +212,10 @@ class State:
 
     def target(self, proto, port):
         if proto == 'icmp': return ('ping', 'dim')
-        if port not in self.listen.get(proto, ()): return (T('aucun service', 'no service'), 'dim')
+        if port not in self.listen.get(proto, ()):
+            if self.fw is not None and (proto, port) not in self.fw:
+                return (T('aucun service, fermé par le pare-feu', 'no service, closed by firewall'), 'dim')
+            return (T('aucun service', 'no service'), 'dim')
         if self.fw is not None and (proto, port) not in self.fw: return (T('fermé par le pare-feu', 'closed by firewall'), 'ok')
         if self.fw is not None and self.fw[(proto, port)] == 'some': return (T('ouvert à certaines sources', 'open to some sources'), 'dim')
         return (T('service joignable', 'service reachable'), 'warn')

@@ -42,6 +42,7 @@ args = sys.argv[1:]
 _lang = args[args.index('--lang') + 1] if '--lang' in args and args.index('--lang') + 1 < len(args) else 'en'
 FR = _lang.lower().startswith('fr')
 FEED_ARG = args[args.index('--feed') + 1] if '--feed' in args and args.index('--feed') + 1 < len(args) else ''
+# at start: the list given with --feed, otherwise the current list of this machine (clone-DDOS client), unless --no-feed
 
 
 def T(fr, en): return fr if FR else en
@@ -607,9 +608,15 @@ def closing(st):
     for line in rows_ports(st, False, '')[:10]: print('  ' + ''.join(t for t, _ in line).rstrip())
 
 
+def start_feed(st):
+    if '--no-feed' in args: return
+    where = FEED_ARG or feed_default()
+    if where: st.feed.load(where)
+
+
 def run_once(sec):
     sock = open_capture(); st = State()
-    if FEED_ARG: st.feed.load(FEED_ARG)
+    start_feed(st)
     end = time.time() + sec; nxt = time.time() + 1
     kstats(sock)
     while time.time() < end:
@@ -618,7 +625,7 @@ def run_once(sec):
         time.sleep(0.1 * (1 - CPU_BUDGET)) if st.factor() > 1 else None
         if time.time() >= nxt: tick(sock, st); nxt += 1
     tick(sock, st); summary(st)
-    if FEED_ARG:
+    if st.feed.n:
         print(); print(T('Liste', 'List'))
         for line in rows_feed(st, False): print(''.join(t for t, _ in line).rstrip())
 
@@ -639,7 +646,7 @@ def ui(scr, holder=None):
 
     sock = open_capture(); st = State(); kstats(sock)
     if holder is not None: holder['st'] = st      # kept for the closing statistics, even after Ctrl-C
-    if FEED_ARG: st.feed.load(FEED_ARG)
+    start_feed(st)
     page = 0; sort = 0; top = 0; sel = 0; paused = False; priv = False; flt = ''; nxt = time.time() + 1
     nrefresh = time.time() + 10; nfw = 12; detail = None; frozen = None; about = False; otop = 0
     while True:
@@ -817,8 +824,9 @@ def about_lines():
            '  · per-source detail: kernel-filtered capture, fixed CPU budget; under a flood'), ''),
         (T('    échantillonné et signalé dans l\'en-tête (« 1 paquet sur N »)', '    it is sampled and the header says so ("1 packet in N")'), ''), ('', ''),
         (T('Liste d\'adresses', 'Address list'), 'title'),
-        (T("  · chargée seulement à la main (touche F ou --feed) : jamais d'elle-même",
-           '  · loaded by hand only (key F or --feed): never on its own'), ''),
+        (T("  · au lancement : la liste courante de cette machine (copie locale du client clone-DDOS), ou --feed ; --no-feed : aucune",
+           '  · at start: the current list of this machine (local copy of the clone-DDOS client), or --feed; --no-feed: none'), ''),
+        (T('  · ensuite, rechargée seulement à la main (touche F)', '  · then reloaded by hand only (key F)'), ''),
         (T(f'  · depuis une adresse web : au plus un téléchargement toutes les {FEED_MIN_INTERVAL} s',
            f'  · from a URL: at most one download every {FEED_MIN_INTERVAL} s'), ''), ('', ''),
         (T('Origine', 'Origin'), 'title'),
@@ -885,7 +893,7 @@ def help_lines():
         (T('  ouvert à certaines sources  autorisé seulement pour des sources (zones, règles enrichies)', '  open to some sources        allowed only for given sources (zones, rich rules)'), ''),
         (T("  aucun service               rien n'écoute sur ce port (± fermé par le pare-feu)", '  no service                  nothing listens on this port (± closed by firewall)'), ''), ('', ''),
         (T('Ligne de commande', 'Command line'), 'title'),
-        ('  wallwatch [--check] [--feed URL|FILE] [--once SEC] [--lang fr|en] [--about] [--help] [--version]', ''),
+        ('  wallwatch [--check] [--feed URL|FILE | --no-feed] [--once SEC] [--lang fr|en] [--about] [--help] [--version]', ''),
         (T(f'  wallwatch --update      remplace ce fichier par la dernière version (source : {UPDATE_CONF})',
            f'  wallwatch --update      replace this file by the latest version (source: {UPDATE_CONF})'), ''),
     ]

@@ -1,24 +1,158 @@
 # wallwatch
 
-Who is knocking on this server, live, in the terminal — like `top` / `iftop`, for incoming attempts.
+**Who is knocking on this server, live, in the terminal.** Like `top` or `iftop`, but for incoming connection
+attempts: who tries, on which port, what it looks like, and whether the firewall really stops it.
 
-- Watches NEW incoming attempts (TCP SYN, UDP to non-ephemeral ports, ICMP echo) on every interface.
-- Groups them by source and by port; tells what it looks like: port scan, brute force, flood, probe, normal service use.
-- Crosses them with what really listens on the machine and what firewalld lets in (zones, rich rules).
-- Read only: no firewall rule, no setting changed, nothing sent, nothing written to disk.
-- Exact totals from the kernel; per-source detail from a kernel-filtered capture with a fixed CPU budget. Under a
-  flood the kernel drops what wallwatch has no time to read and the header shows "detail: 1 packet in N".
-- One file, Python 3.6+ standard library, Linux, root.
+![Sources page](docs/screenshots/sources.png)
+
+## What it is
+
+wallwatch is a small command-line tool that watches the **new connections coming into a Linux server** and shows them
+live, grouped by source and by port. For each source it tells what the traffic looks like (port scan, brute force,
+flood, probe, normal use of a service) and, for each port, what really happens: a service answers, the firewall
+closes it, or nothing listens.
+
+It is **read only**: it changes no firewall rule, no setting, sends nothing anywhere and writes nothing to disk.
+
+## What it is for
+
+- **See what the firewall is facing**, right now, without parsing logs or installing an agent.
+- **Check the protection**: a port that is attacked *and* reachable shows up in yellow; an attacked port closed by
+  the firewall shows up as such. Useful after a firewall change, or to explain to a customer what their server faces.
+- **Tell attacks from normal traffic**: visitors of a web site or DNS clients are "service use", not attacks;
+  your own machines can be declared "trusted".
+- **Measure an address list** (blocklist, reputation list): what share of the sources attacking this server are
+  already in it, minute by minute.
+
+It is made for **security providers and SOC teams** who log into many servers by SSH and want a quick, honest view
+before deciding anything.
+
+## What it does — and what it cannot do
+
+| It lets you | It does not let you |
+|---|---|
+| **Check that the firewall leaves no port open by mistake**: every port someone tries is shown with what happens there — a service answers, the firewall closes it, nothing listens | **Analyse the server's traffic**: no bandwidth per flow, no protocol breakdown, no content — only the *first packet* of each new incoming attempt is looked at |
+| See **who** tries to get in, **on which port**, **how often**, and what it looks like (scan, brute force, flood, probe) | See what happens **after** a connection is accepted: logins that succeed or fail, web requests, application attacks (SQL injection, web scanners on 443…) |
+| Tell **attacks** from **normal use** of the services the server offers | Watch **outgoing** traffic or traffic that only **passes through** (router, bridge) |
+| Spot a port that is **attacked and reachable** (yellow) — the one to look at first | **Block** anything: it is read only; blocking stays the firewall's job |
+| Measure how much of the attacking sources an **address list** already knows | Keep a **history**: everything is in memory, gone on exit |
+| Keep a readable view **under load**: exact totals, sampled detail, fixed CPU budget | Withstand or measure a **volumetric attack** that saturates the link |
+| Read the **firewalld** rules to explain why a port is closed or open to some sources | Read other firewalls' rules (nftables, iptables, ufw, appliances): attempts are still counted, without the firewall column |
+
+## What it is not — and the tools for that
+
+wallwatch is not a scanner, not a sniffer and not an intrusion detection system. It answers one question — *who
+tries to get in, where, and does the firewall stop it* — from inside the server, passively. Other tools answer
+other questions and work well alongside it:
+
+| Tool | What it does | Difference with wallwatch |
+|---|---|---|
+| **nmap** | Scans a machine *from outside*, actively, to find open ports | wallwatch is passive and sees the *real* attempts made by others; nmap shows what *could* be reached, wallwatch what *is* being tried |
+| **Wireshark**, **tcpdump** | Capture and decode every packet, full protocol analysis | wallwatch looks only at the first packet of each new incoming attempt and summarises it; no capture file, no decoding |
+| **iftop**, **nethogs**, **ntopng**, **vnstat** | Bandwidth and traffic per flow, host or process | wallwatch does not measure traffic volume; it counts attempts and classifies them |
+| **ss**, **netstat**, **lsof** | List the ports open on the machine | wallwatch uses the same information, crossed with what is actually attacked and with the firewall rules |
+| **fail2ban**, **CrowdSec** | Read service logs and block offending addresses | wallwatch blocks nothing and needs no log; it sees attempts the services never log (closed ports, firewall drops) |
+| **psad**, **fwlogwatch** | Detect scans from firewall log lines | Closest in spirit; wallwatch needs no firewall logging and works live, with or without a firewall |
+| **Suricata**, **Snort**, **Zeek** | Network IDS: signatures, protocol analysis, alerts | wallwatch has no signature and no alerting; it is an instant view, not a sensor |
+
+## Where it runs
+
+- Any **Linux** server or virtual machine with **Python 3.6+** (standard library only, nothing to install) and the
+  `ip` command; it runs as **root** (packet capture).
+- Works with or without a firewall. With **firewalld**, it also reads the zones and rich rules to tell
+  "closed by firewall" and "open to some sources". Other firewalls (nftables, iptables, ufw) are not read: the
+  tool still counts and classifies, without that column.
+- Works on servers behind NAT, with several addresses, IPv4 and IPv6.
+- Not for appliance firewalls (no shell, no Python), and not a replacement for an IDS: see
+  [limits](docs/HOW-IT-WORKS.md#limits).
+
+`wallwatch --check` lists the requirements found on the machine and says what a missing one changes.
+
+## Install
+
+It is one file. Copy `wallwatch` from this repository to the server, then:
 
 ```
-wallwatch                 full screen (1-2 pages, arrows, Enter detail, S sort, / filter, V private, P pause, H help, A about, Q quit)
-wallwatch --feed URL|FILE   load an address list: "listed" column and effectiveness rate (also key F)
-wallwatch --check         check the requirements and say what is missing
-wallwatch --update        replace this file by the latest version (source in /etc/wallwatch/update.conf)
-wallwatch --help | --about | --version
-wallwatch --once 30       watch 30 s, print the summary
-wallwatch --lang fr|en    (default: English)
+install -m 755 wallwatch /usr/local/bin/wallwatch
+wallwatch --check
+wallwatch
 ```
+
+To update later: `wallwatch --update` (source in `/etc/wallwatch/update.conf`), or copy the file again.
+The header shows a build fingerprint (start of the file's SHA-256): two copies show the same one only if they are
+identical, so you always know which version runs.
+
+## How to use it
+
+```
+wallwatch                    full screen
+wallwatch --once 30          watch 30 s, then print a summary (scripts, reports)
+wallwatch --feed URL|FILE    use this address list instead of the machine's current one
+wallwatch --no-feed          no address list
+wallwatch --check            requirements, and what a missing one changes
+wallwatch --lang fr          in French (English by default)
+wallwatch --help | --about | --version | --update
+```
+
+Keys in full screen:
+
+| Key | Action |
+|---|---|
+| `1` `2` `3` `4`, `Tab`, `←` `→` | pages: Sources, Ports, List, Graph |
+| `↑` `↓`, `Enter` | select a line, open its detail |
+| `S` / `/` | change the sort / filter the lines |
+| `V` | show or hide private addresses |
+| `P` or `Space` | pause the screen (counting goes on) |
+| `F` | reload the address list |
+| `H`, `?`, `F1` / `A` | help / about |
+| `Q` | quit, and print the statistics of the session |
+
+Optional files: `/etc/wallwatch/trusted` (your own addresses or networks, one per line: never counted as attacks)
+and `/etc/wallwatch/update.conf` (for `--update`). Nothing else is read or written.
+
+## What it shows
+
+**1 — Sources.** One line per source address: attempts, ports tried, last seen, whether it is in the address list,
+its kind, the port it hits most and what happens there. `Enter` opens the detail of every port it tried.
+The header gives exact totals from the kernel, the incoming rate, a sparkline of the last minute, and warns when
+the detail is sampled.
+
+**2 — Ports.** One line per port targeted: attempts, number of sources, and the target status (service reachable,
+closed by firewall, open to some sources, no service). A port hit by many sources is marked "distributed".
+
+![Ports page](docs/screenshots/ports.png)
+
+**3 — List.** When an address list is loaded: how many sources of each kind are in it, the overall rate for
+attacking sources, the attacks *not* in the list (what the list misses) and the listed sources that only used a
+service (to check).
+
+![List page](docs/screenshots/list.png)
+
+**4 — Graph.** Attacking sources per minute: green = in the list, yellow = not in it. It shows whether the list
+keeps up over time.
+
+![Graph page](docs/screenshots/graph.png)
+
+**When quitting (`Q`)**, wallwatch prints a summary of the session: period, totals, peak, kinds, list coverage, most
+active sources and ports. It is printed only, never saved.
+
+Help (`H`) and about (`A`) screens:
+
+![Help](docs/screenshots/help.png)
+
+Screenshots: real traffic on a public server, anonymised (host name replaced, last byte of addresses masked, own
+machines removed) by `tools/screens.py`.
+
+## More
+
+- [How it works](docs/HOW-IT-WORKS.md): what is counted, how kinds and targets are decided, the address list, limits.
+- [Design](docs/DESIGN.md): why it is built this way.
+
+## Origin
+
+wallwatch comes from the clone-DDOS project (clone-ddos.org), a collaborative, open project on Internet abuse:
+probes watch the attacks that hit servers, and what they see is published as shared lists of abusive addresses.
+wallwatch brings the same view to your own server. It works on its own, without an account, and sends nothing.
 
 ## License
 

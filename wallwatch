@@ -256,6 +256,7 @@ class State:
         self.rate = deque(maxlen=120)           # (exact attempts per second)
         self.listen = listening(); self.fw = fw_open(); self.local = local_addrs(); self.eph = eph_range()
         self.rxrate = 0; self.atrate = 0; self.feed = Feed(); self.covcache = None
+        self.eff = deque(maxlen=24 * 60); self.eff_next = (int(time.time()) // EFF_STEP + 1) * EFF_STEP
         self.trusted = Feed(); self.trusted_mt = None; self.load_trusted()
 
     def load_trusted(self):
@@ -356,6 +357,43 @@ def tick(sock, st):
         (t0, e0, r0), (t1, e1, r1) = st.hist[0], st.hist[-1]
         st.rxrate = (r1 - r0) / max(0.1, t1 - t0); st.atrate = (e1 - e0) / max(0.1, t1 - t0)
     st.sn = snmp()
+    eff_snapshot(st)
+
+
+EFF_STEP = 60          # one point of the effectiveness graph per minute
+
+
+def eff_snapshot(st, now=None):
+    # every EFF_STEP: attacking sources active during the step, and how many of them are in the loaded list
+    now = now or time.time()
+    if now < st.eff_next: return
+    t0 = st.eff_next - EFF_STEP; n = hit = 0
+    for ip, s in st.src.items():
+        if s.last < t0 or private(ip): continue
+        if st.kind(s, now, ip)[0] in NOT_ATTACK: continue
+        n += 1; hit += st.feed.has(ip)
+    a, b = coverage_attacks(st, False)
+    st.eff.append((st.eff_next, n, hit if st.feed.n else None, (100 * a / b) if (st.feed.n and b) else None))
+    st.eff_next += EFF_STEP
+
+
+def eff_graph(st, width=60, height=8):
+    pts = list(st.eff)[-width:]
+    if not pts: return [[(T(f'  premier point dans {fmt_age(st.eff_next - time.time())}', f'  first point in {fmt_age(st.eff_next - time.time())}'), 'dim')]]
+    top = max([p[1] for p in pts] + [1]); o = []
+    for row in range(height, 0, -1):
+        line = [('  ', '')]
+        for _, n, hit, _ in pts:
+            lv_all = n / top * height; lv_hit = (hit or 0) / top * height
+            if lv_all >= row - 0.5: line.append(('█ ', 'ok' if lv_hit >= row - 0.5 else 'warn'))
+            else: line.append(('  ', ''))
+        if row == height: line.append((f' {top}', 'dim'))
+        o.append(line)
+    lab = '  ' + ''.join((time.strftime('%H:%M', time.localtime(t)).ljust(10) if i % 5 == 0 else '') for i, (t, _, _, _) in enumerate(pts))
+    o.append([(lab, 'dim')])
+    cum = [p[3] for p in pts if p[3] is not None]
+    if cum: o.append([(T(f'  taux cumulé : {cum[0]:.0f} % → {cum[-1]:.0f} %', f'  cumulative rate: {cum[0]:.0f} % → {cum[-1]:.0f} %'), 'dim'), ('   ' + spark([int(x) for x in cum], width), 'title')])
+    return o
 
 
 def fmt_age(sec):
@@ -468,6 +506,10 @@ def rows_feed(st, show_priv):
         o.append([(f'{k:<27}{r[0]:>9}{r[1]:>9}{pct(r[1], r[0]):>9}{r[2]:>10}{r[3]:>9}{pct(r[3], r[2]):>9}', 'dim' if k in NOT_ATTACK else '')])
     o.append([(f"{T('attaques (hors usage)', 'attacks (not service use)'):<27.27}{att[0]:>9}{att[1]:>9}{pct(att[1], att[0]):>9}{att[2]:>10}{att[3]:>9}{pct(att[3], att[2]):>9}", 'title')])
     o.append([(f"{T('tout', 'all'):<27}{tot[0]:>9}{tot[1]:>9}{pct(tot[1], tot[0]):>9}{tot[2]:>10}{tot[3]:>9}{pct(tot[3], tot[2]):>9}", 'dim')])
+    o.append([])
+    o.append([(T('Sources attaquantes par minute : vert = dans la liste, jaune = absentes',
+                 'Attacking sources per minute: green = in the list, yellow = not in it'), 'title')])
+    o += eff_graph(st)
     o.append([])
     o.append([(T(f'Attaques absentes de la liste ({len(unl)}), les plus actives', f'Attacks not in the list ({len(unl)}), most active'), 'title')])
     for ip, sr, k in sorted(unl, key=lambda x: -x[1].n)[:15]:

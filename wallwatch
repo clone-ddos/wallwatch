@@ -311,6 +311,10 @@ def rows_sources(st, sort, show_private, flt):
         tgt, tst = st.target(proto, port)
         k, kst = st.kind(s, now)
         pname = 'ping' if proto == 'icmp' else f'{port}/{proto}'
+        if len(s.ports) > 1:   # several ports: say how many and what they found, rather than one port
+            pname = T(f'{len(s.ports)} ports', f'{len(s.ports)} ports')
+            res = Counter(st.target(pp, nn)[0] for pp, nn in s.ports)
+            tgt = ' · '.join(f'{v} {t}' for t, v in res.most_common(3)); tst = 'warn' if res.get(T('service joignable', 'service reachable')) else 'ok'
         lines.append([(f'{ip:<40.40} {s.n:>7} {len(s.ports):>5}  {fmt_age(now - s.last):>6}  ', ''), (f'{k:<17} ', kst),
                       (f'{pname:<10} ', 'b'), (tgt, tst)])
     return lines

@@ -215,6 +215,14 @@ class Feed:
         where = where.strip()
         if not where: return
         try:
+            if re.match(r'^https?://([^/]*\.)?clone-ddos\.(org|com)(/|$|:)', where, re.I):
+                # a clone-DDOS list is obtained by request only (registered machine, protocol to come): never by
+                # pasting a device address here; the local copy of an enrolled clone-DDOS client is read instead
+                self.err = T("les listes clone-DDOS ne se téléchargent pas ici : elles s'obtiennent par demande, machine enregistrée "
+                             "(à venir) ; en attendant, la copie locale d'un client clone-DDOS inscrit est lue au lancement",
+                             'clone-DDOS lists are not downloaded here: they are obtained by request, registered machine '
+                             '(to come); meanwhile the local copy of an enrolled clone-DDOS client is read at start')
+                return
             if re.match(r'^https?://', where):
                 wait = self.last_get + FEED_MIN_INTERVAL - time.time()
                 if wait > 0:

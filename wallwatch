@@ -272,7 +272,7 @@ class State:
         self.hist = deque(maxlen=10)            # (time, exact total, rx total) for the per-second rates
         self.rate = deque(maxlen=120)           # (exact attempts per second)
         self.listen = listening(); self.fw = fw_open(); self.local = local_addrs(); self.eph = eph_range()
-        self.rxrate = 0; self.atrate = 0; self.feed = Feed(); self.covcache = None
+        self.rxrate = 0; self.atrate = 0; self.feed = Feed(); self.covcache = None; self.peak = (0, 0)
         self.eff = deque(maxlen=24 * 60); self.eff_next = (int(time.time()) // EFF_STEP + 1) * EFF_STEP
         self.trusted = Feed(); self.trusted_mt = None; self.load_trusted()
 
@@ -369,6 +369,7 @@ def pump(sock, st, deadline):
 def tick(sock, st):
     p, d = kstats(sock); st.exact += p; st.dropped += d
     st.rate.append(p)
+    if p > st.peak[0]: st.peak = (p, time.time())
     t = time.time(); st.hist.append((t, st.exact, rx_packets()))
     if len(st.hist) > 1:
         (t0, e0, r0), (t1, e1, r1) = st.hist[0], st.hist[-1]
@@ -580,6 +581,32 @@ def summary(st, top=15):
     for line in rows_ports(st, False, '')[:top]: print(''.join(t for t, _ in line).rstrip())
 
 
+def closing(st):
+    # printed when the full screen is closed (Q): what this session saw. Printed only, never written to disk.
+    now = time.time(); f = st.factor(); up = now - st.t0
+    fmt = lambda t: time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(t))
+    print(T('wallwatch — statistiques de la session', 'wallwatch — session statistics') + f'  ({socket.gethostname()}, {VERSION} {BUILD})')
+    print(T(f'  du {fmt(st.t0)} au {fmt(now)} (heure locale) · durée {fmt_age(up)}', f'  from {fmt(st.t0)} to {fmt(now)} (local time) · duration {fmt_age(up)}'))
+    pub = [ip for ip in st.src if not private(ip)]
+    print(T(f'  {st.seen * f:,.0f} tentatives · {len(pub):,} sources publiques', f'  {st.seen * f:,.0f} attempts · {len(pub):,} public sources').replace(',', ' ') +
+          (T(f' (+ {len(st.src) - len(pub)} privées, non comptées ci-dessous)', f' (+ {len(st.src) - len(pub)} private, not counted below)') if len(st.src) > len(pub) else ''))
+    if st.peak[0]: print(T(f'  pic : {st.peak[0]} tentatives/s à {fmt(st.peak[1])[11:]}', f'  peak: {st.peak[0]} attempts/s at {fmt(st.peak[1])[11:]}'))
+    if f > 1.05: print(T(f'  détail échantillonné : 1 paquet sur {f:.0f} (inondation)', f'  detail sampled: 1 packet in {f:.0f} (flood)'))
+    c, unl, _ = coverage(st, False)
+    print(); print(f"  {T('Type', 'Kind'):<27}{'Sources':>9}{T('Tent.', 'Hits'):>10}" + (f"{T('listées', 'listed'):>12}" if st.feed.n else ''))
+    for k in KIND_ORDER:
+        r = c.get(k, [0, 0, 0, 0])
+        if r[0]: print(f'  {k:<27}{r[0]:>9}{r[2]:>10}' + (f'{pct(r[1], r[0]):>12}' if st.feed.n else ''))
+    if st.feed.n:
+        a, b = coverage_attacks(st, False)
+        print(T(f'\n  liste : {re.sub(r"/v1/[0-9a-f]{34}", "/v1/…", st.feed.where)} ({st.feed.n} entrées) — {pct(a, b).strip()} des sources attaquantes y figuraient ; {len(unl)} attaques absentes',
+                f'\n  list: {re.sub(r"/v1/[0-9a-f]{34}", "/v1/…", st.feed.where)} ({st.feed.n} entries) — {pct(a, b).strip()} of attacking sources were in it; {len(unl)} attacks not in it'))
+    print(); print(T('  Sources les plus actives', '  Most active sources'))
+    for line in rows_sources(st, 'n', False, '')[:10]: print('  ' + ''.join(t for t, _ in line).rstrip())
+    print(); print(T('  Ports les plus visés', '  Most targeted ports'))
+    for line in rows_ports(st, False, '')[:10]: print('  ' + ''.join(t for t, _ in line).rstrip())
+
+
 def run_once(sec):
     sock = open_capture(); st = State()
     if FEED_ARG: st.feed.load(FEED_ARG)
@@ -596,7 +623,7 @@ def run_once(sec):
         for line in rows_feed(st, False): print(''.join(t for t, _ in line).rstrip())
 
 
-def ui(scr):
+def ui(scr, holder=None):
     import curses
     curses.curs_set(0); curses.use_default_colors(); scr.timeout(100)
     pal = {'title': (curses.COLOR_CYAN, curses.A_BOLD), 'ok': (curses.COLOR_GREEN, 0), 'warn': (curses.COLOR_YELLOW, 0),
@@ -611,6 +638,7 @@ def ui(scr):
             except curses.error: pass
 
     sock = open_capture(); st = State(); kstats(sock)
+    if holder is not None: holder['st'] = st      # kept for the closing statistics, even after Ctrl-C
     if FEED_ARG: st.feed.load(FEED_ARG)
     page = 0; sort = 0; top = 0; sel = 0; paused = False; priv = False; flt = ''; nxt = time.time() + 1
     nrefresh = time.time() + 10; nfw = 12; detail = None; frozen = None; about = False; otop = 0
@@ -687,7 +715,7 @@ def ui(scr):
         scr.refresh()
         k = scr.getch()
         if k == -1: continue
-        if k in (ord('q'), ord('Q')): return
+        if k in (ord('q'), ord('Q')): return st
         if about:
             if k == curses.KEY_DOWN: otop += 1
             elif k == curses.KEY_UP: otop = max(0, otop - 1)
@@ -919,7 +947,13 @@ def main():
         try: locale.setlocale(locale.LC_ALL, lc); break
         except locale.Error: pass
     os.environ.setdefault('ESCDELAY', '25')
-    curses.wrapper(ui)
+    holder = {}
+
+    def run(scr):
+        try: holder['st'] = ui(scr, holder)
+        except KeyboardInterrupt: pass
+    curses.wrapper(run)
+    if holder.get('st'): closing(holder['st'])
 
 
 if __name__ == '__main__':

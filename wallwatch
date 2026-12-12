@@ -209,7 +209,7 @@ def feed_default():
 
 class Feed:
     def __init__(self):
-        self.last_get = 0; self.where = ''; self.at = 0; self.n = 0; self.ips = set(); self.starts = []; self.ends = []; self.v6 = []; self.err = ''
+        self.note = ''; self.last_get = 0; self.where = ''; self.at = 0; self.n = 0; self.ips = set(); self.starts = []; self.ends = []; self.v6 = []; self.err = ''
 
     def load(self, where):
         where = where.strip()
@@ -508,6 +508,7 @@ def rows_feed(st, show_priv):
     f = st.feed; o = []
     if f.err: o.append([(T('erreur : ', 'error: ') + f.err, 'bad')]); o.append([])
     if not f.n:
+        if f.note: o.append([(f.note, 'warn')]); o.append([])
         o.append([(T('Aucune liste chargée. Touche F : charger une liste (adresse web ou fichier).', 'No list loaded. Key F: load a list (URL or file).'), 'dim')])
         d = feed_default()
         if d: o.append([(T('  proposée : ', '  suggested: ') + re.sub(r'/v1/[0-9a-f]{34}', '/v1/…', d), 'dim')])
@@ -565,7 +566,8 @@ def header(st, show_priv=True):
              f" (of which {st.seen_priv * f:,.0f} attempts from {npriv} private addresses: V to see them)").replace(',', ' ') if npriv and not show_priv else '') +
           (T(f" · détail : 1 paquet sur {f:.0f}", f" · detail: 1 packet in {f:.0f}") if f > 1.05 else '') +
           (T(f" · liste : {pct(*coverage_attacks(st, show_priv)).strip()} des sources attaquantes",
-             f" · list: {pct(*coverage_attacks(st, show_priv)).strip()} of attacking sources") if st.feed.n else '') +
+             f" · list: {pct(*coverage_attacks(st, show_priv)).strip()} of attacking sources") if st.feed.n else
+           (T(' · liste : erreur (page 3)', ' · list: error (page 3)') if st.feed.err else T(' · aucune liste (F)', ' · no list (F)'))) +
           (T(f" · SYN cookies {syncook}", f" · SYN cookies {syncook}") if syncook else '') +
           (T(f" · connexions perdues {ldrop}", f" · dropped connections {ldrop}") if ldrop else ''))
     return l1, l2
@@ -609,9 +611,11 @@ def closing(st):
 
 
 def start_feed(st):
-    if '--no-feed' in args: return
+    if '--no-feed' in args: st.feed.note = T('aucune liste (--no-feed)', 'no list (--no-feed)'); return
     where = FEED_ARG or feed_default()
     if where: st.feed.load(where)
+    else: st.feed.note = T('aucune liste disponible sur cette machine (pas de client clone-DDOS) : F pour en charger une',
+                           'no list available on this machine (no clone-DDOS client): F to load one')
 
 
 def run_once(sec):
@@ -625,6 +629,8 @@ def run_once(sec):
         time.sleep(0.1 * (1 - CPU_BUDGET)) if st.factor() > 1 else None
         if time.time() >= nxt: tick(sock, st); nxt += 1
     tick(sock, st); summary(st)
+    if not st.feed.n:
+        print(); print(st.feed.err or st.feed.note or T('aucune liste', 'no list'))
     if st.feed.n:
         print(); print(T('Liste', 'List'))
         for line in rows_feed(st, False): print(''.join(t for t, _ in line).rstrip())

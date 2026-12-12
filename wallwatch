@@ -699,11 +699,53 @@ def help_lines():
         (T("  aucun service               rien n'écoute sur ce port (± fermé par le pare-feu)", '  no service                  nothing listens on this port (± closed by firewall)'), ''), ('', ''),
         (T('Ligne de commande', 'Command line'), 'title'),
         ('  wallwatch [--feed URL|FILE] [--once SEC] [--lang fr|en] [--about] [--help] [--version]', ''),
+        (T(f'  wallwatch --update      remplace ce fichier par la dernière version (source : {UPDATE_CONF})',
+           f'  wallwatch --update      replace this file by the latest version (source: {UPDATE_CONF})'), ''),
     ]
+
+
+UPDATE_CONF = '/etc/wallwatch/update.conf'
+
+
+def update():
+    # Replace this file by the latest version. Where from: UPDATE_CONF (URL=..., optional TOKEN=... for a private
+    # repository: sent as "Authorization: token ..."). Nothing is replaced unless the download is a valid wallwatch.
+    import hashlib, tempfile
+    me = os.path.abspath(sys.argv[0])
+    if os.path.islink(sys.argv[0]) or os.path.isdir(os.path.join(os.path.dirname(os.path.realpath(me)), '.git')):
+        print('this wallwatch is a working copy (link or git checkout): update it with git, not --update'); return 1
+    c = {}
+    try:
+        for l in open(UPDATE_CONF):
+            if '=' in l and not l.lstrip().startswith('#'): k, v = l.split('=', 1); c[k.strip()] = v.strip()
+    except OSError: pass
+    if not c.get('URL'):
+        print(f'no update source: create {UPDATE_CONF} (chmod 600) with\n  URL=<address of the wallwatch file>\n  TOKEN=<read token, only for a private repository>'); return 1
+    req = urllib.request.Request(c['URL'], headers={'User-Agent': 'wallwatch/' + VERSION})
+    if c.get('TOKEN'): req.add_header('Authorization', 'token ' + c['TOKEN'])
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r: new = r.read()
+    except Exception as e:
+        print(f'download failed: {e}'); return 1
+    try:
+        txt = new.decode('utf-8'); compile(txt, 'wallwatch', 'exec')
+        if not txt.startswith('#!/usr/bin/env python3') or 'def bpf_program' not in txt: raise ValueError('not a wallwatch file')
+    except (UnicodeDecodeError, SyntaxError, ValueError) as e:
+        print(f'downloaded file rejected ({e}): nothing changed'); return 1
+    if hashlib.sha256(new).digest() == hashlib.sha256(open(me, 'rb').read()).digest():
+        print(f'already up to date ({VERSION})'); return 0
+    m = re.search(r"^VERSION = '([^']+)'", txt, re.M)
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(me), prefix='.wallwatch-')
+    with os.fdopen(fd, 'wb') as f: f.write(new)
+    os.chmod(tmp, 0o755); os.replace(tmp, me)
+    print(f"updated: {VERSION} -> {m.group(1) if m else '?'} ({me})"); return 0
 
 
 def main():
     if '--version' in args: print(VERSION); return
+    if '--update' in args:
+        if os.geteuid() != 0: print('run it as root'); sys.exit(1)
+        sys.exit(update())
     if '--about' in args: print('\n'.join(t for t, _ in about_lines())); return
     if '--help' in args or '-h' in args: print('\n'.join(t for t, _ in help_lines())); return
     if not sys.platform.startswith('linux'): print('Linux only'); sys.exit(1)

@@ -13,6 +13,7 @@ Who is knocking on this server, live, in the terminal — like `top` / `iftop`, 
 ```
 wallwatch                 full screen (1-2 pages, arrows, Enter detail, S sort, / filter, V private, P pause, H help, A about, Q quit)
 wallwatch --feed URL|FILE   load an address list: "listed" column and effectiveness rate (also key F)
+wallwatch --update        replace this file by the latest version (source in /etc/wallwatch/update.conf)
 wallwatch --help | --about | --version
 wallwatch --once 30       watch 30 s, print the summary
 wallwatch --lang fr|en    (default: English)

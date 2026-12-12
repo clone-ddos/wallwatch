@@ -17,7 +17,7 @@
 #  wallwatch --once 30       watch 30 s, print the summary, quit
 #  wallwatch --lang fr|en    language (default: English)
 # =============================================================================
-import ctypes, ipaddress, os, re, select, socket, struct, subprocess, sys, time
+import bisect, ctypes, ipaddress, os, re, select, socket, struct, subprocess, sys, time, urllib.request
 from collections import Counter, deque
 
 VERSION = '0.1.0'
@@ -30,6 +30,7 @@ args = sys.argv[1:]
 # English by default for now (12/12/2026), whatever the system language; French only with --lang fr
 _lang = args[args.index('--lang') + 1] if '--lang' in args and args.index('--lang') + 1 < len(args) else 'en'
 FR = _lang.lower().startswith('fr')
+FEED_ARG = args[args.index('--feed') + 1] if '--feed' in args and args.index('--feed') + 1 < len(args) else ''
 
 
 def T(fr, en): return fr if FR else en
@@ -181,6 +182,61 @@ def snmp():
     return out
 
 
+# ── a list of addresses, loaded on request (key F or --feed): URL or local file ──
+def feed_default():
+    for f in ('/etc/cddos-feed-server/feed.conf', '/etc/cddos-feed/feed.conf'):
+        try:
+            for l in open(f):
+                if l.startswith('FEED_URL=') and l.split('=', 1)[1].strip(): return l.split('=', 1)[1].strip().strip('"\'')
+        except OSError: pass
+    return '/var/lib/cddos-feed-server/list.txt' if os.path.exists('/var/lib/cddos-feed-server/list.txt') else ''
+
+
+class Feed:
+    def __init__(self):
+        self.where = ''; self.at = 0; self.n = 0; self.ips = set(); self.starts = []; self.ends = []; self.v6 = []; self.err = ''
+
+    def load(self, where):
+        where = where.strip()
+        if not where: return
+        try:
+            if re.match(r'^https?://', where):
+                req = urllib.request.Request(where, headers={'User-Agent': 'wallwatch/' + VERSION})
+                with urllib.request.urlopen(req, timeout=30) as r: txt = r.read().decode('utf-8', 'replace')
+            else:
+                txt = open(where, errors='replace').read()
+        except Exception as e:
+            self.err = f'{where}: {e}'; return
+        ips, ranges, v6, n = set(), [], [], 0
+        for l in txt.splitlines():
+            tok = l.split('#', 1)[0].split(';', 1)[0].strip().split()
+            if not tok: continue
+            try: net = ipaddress.ip_network(tok[0], strict=False)
+            except ValueError: continue
+            n += 1
+            if net.version == 4:
+                if net.prefixlen == 32: ips.add(str(net.network_address))
+                else: ranges.append((int(net.network_address), int(net.broadcast_address)))
+            else: v6.append(net)
+        ranges.sort(); merged = []
+        for a, b in ranges:
+            if merged and a <= merged[-1][1] + 1: merged[-1][1] = max(merged[-1][1], b)
+            else: merged.append([a, b])
+        if not n: self.err = T(f'{where} : aucune adresse trouvée', f'{where}: no address found'); return
+        self.where, self.at, self.n, self.ips, self.v6, self.err = where, time.time(), n, ips, v6, ''
+        self.starts = [a for a, _ in merged]; self.ends = [b for _, b in merged]
+
+    def has(self, ip):
+        if not self.n: return False
+        if ip in self.ips: return True
+        try: a = ipaddress.ip_address(ip)
+        except ValueError: return False
+        if a.version == 4:
+            i = bisect.bisect_right(self.starts, int(a)) - 1
+            return i >= 0 and int(a) <= self.ends[i]
+        return any(a in n for n in self.v6)
+
+
 # ── state ────────────────────────────────────────────────────────────────────
 class Src:
     __slots__ = ('n', 'ports', 'first', 'last', 'recent', 'proto')
@@ -196,7 +252,7 @@ class State:
         self.hist = deque(maxlen=10)            # (time, exact total, rx total) for the per-second rates
         self.rate = deque(maxlen=120)           # (exact attempts per second)
         self.listen = listening(); self.fw = fw_open(); self.local = local_addrs(); self.eph = eph_range()
-        self.rxrate = 0; self.atrate = 0
+        self.rxrate = 0; self.atrate = 0; self.feed = Feed()
         self.sn0 = snmp(); self.sn = self.sn0
 
     def add(self, ip, proto, port, now):
@@ -299,6 +355,8 @@ def spark(vals, width=30):
 
 
 # ── views ────────────────────────────────────────────────────────────────────
+KIND_ORDER = [T('inondation', 'flood'), T('balayage', 'port scan'), T('force brute', 'brute force'),
+              T('répété', 'repeated'), T('sondage', 'probe'), T('usage du service', 'service use')]
 SORTS = [('n', T('tentatives', 'attempts')), ('ports', T('ports', 'ports')), ('last', T('dernier', 'last'))]
 
 
@@ -320,7 +378,8 @@ def rows_sources(st, sort, show_private, flt):
             pname = T(f'{len(s.ports)} ports', f'{len(s.ports)} ports')
             res = Counter(st.target(pp, nn)[0] for pp, nn in s.ports)
             tgt = ' · '.join(f'{v} {t}' for t, v in res.most_common(3)); tst = 'warn' if res.get(T('service joignable', 'service reachable')) else 'ok'
-        lines.append([(f'{ip:<40.40} {s.n:>7} {len(s.ports):>5}  {fmt_age(now - s.last):>6}  ', ''), (f'{k:<17} ', kst),
+        lst = ([(T('listée  ', 'listed  '), 'ok') if st.feed.has(ip) else ('        ', '')] if st.feed.n else [])
+        lines.append([(f'{ip:<40.40} {s.n:>7} {len(s.ports):>5}  {fmt_age(now - s.last):>6}  ', '')] + lst + [(f'{k:<17} ', kst),
                       (f'{pname:<10} ', 'b'), (tgt, tst)])
     return lines
 
@@ -341,6 +400,62 @@ def rows_ports(st, show_private, flt):
     return lines
 
 
+def coverage(st, show_priv=False):
+    # per kind: [sources, listed sources, attempts, listed attempts] — public sources only unless V
+    now = time.time(); c = {k: [0, 0, 0, 0] for k in KIND_ORDER}; unl = []; benign = []
+    for ip, s in st.src.items():
+        if not show_priv and private(ip): continue
+        k = st.kind(s, now)[0]; hit = st.feed.has(ip); row = c.setdefault(k, [0, 0, 0, 0])
+        row[0] += 1; row[2] += s.n
+        if hit: row[1] += 1; row[3] += s.n
+        if not hit and k != KIND_ORDER[5]: unl.append((ip, s, k))
+        if hit and k == KIND_ORDER[5]: benign.append((ip, s))
+    return c, unl, benign
+
+
+def coverage_attacks(st, show_priv):
+    c, _, _ = coverage(st, show_priv)
+    return sum(v[1] for k, v in c.items() if k != KIND_ORDER[5]), sum(v[0] for k, v in c.items() if k != KIND_ORDER[5])
+
+
+def pct(a, b): return f'{100 * a / b:5.1f} %' if b else '    —  '
+
+
+def rows_feed(st, show_priv):
+    f = st.feed; o = []
+    if f.err: o.append([(T('erreur : ', 'error: ') + f.err, 'bad')]); o.append([])
+    if not f.n:
+        o.append([(T('Aucune liste chargée. Touche F : charger une liste (adresse web ou fichier).', 'No list loaded. Key F: load a list (URL or file).'), 'dim')])
+        d = feed_default()
+        if d: o.append([(T('  proposée : ', '  suggested: ') + re.sub(r'/v1/[0-9a-f]{34}', '/v1/…', d), 'dim')])
+        return o
+    o.append([(T('Liste : ', 'List: '), 'b'), (re.sub(r'/v1/[0-9a-f]{34}', '/v1/…', f.where), ''),
+              (T(f'  ·  {f.n:,} entrées  ·  chargée il y a {fmt_age(time.time() - f.at)}', f'  ·  {f.n:,} entries  ·  loaded {fmt_age(time.time() - f.at)} ago').replace(',', ' '), 'dim')])
+    o.append([])
+    c, unl, benign = coverage(st, show_priv)
+    o.append([(f"{T('Type', 'Kind'):<27}{'Sources':>9}{T('listées', 'listed'):>9}{'':>9}{T('Tent.', 'Hits'):>10}{T('listées', 'listed'):>9}{'':>9}", 'b')])
+    tot = [0, 0, 0, 0]; att = [0, 0, 0, 0]
+    for k in KIND_ORDER:
+        r = c.get(k, [0, 0, 0, 0])
+        for i in range(4):
+            tot[i] += r[i]
+            if k != KIND_ORDER[5]: att[i] += r[i]
+        o.append([(f'{k:<27}{r[0]:>9}{r[1]:>9}{pct(r[1], r[0]):>9}{r[2]:>10}{r[3]:>9}{pct(r[3], r[2]):>9}', 'dim' if k == KIND_ORDER[5] else '')])
+    o.append([(f"{T('attaques (hors usage)', 'attacks (not service use)'):<27.27}{att[0]:>9}{att[1]:>9}{pct(att[1], att[0]):>9}{att[2]:>10}{att[3]:>9}{pct(att[3], att[2]):>9}", 'title')])
+    o.append([(f"{T('tout', 'all'):<27}{tot[0]:>9}{tot[1]:>9}{pct(tot[1], tot[0]):>9}{tot[2]:>10}{tot[3]:>9}{pct(tot[3], tot[2]):>9}", 'dim')])
+    o.append([])
+    o.append([(T(f'Attaques absentes de la liste ({len(unl)}), les plus actives', f'Attacks not in the list ({len(unl)}), most active'), 'title')])
+    for ip, sr, k in sorted(unl, key=lambda x: -x[1].n)[:15]:
+        o.append([(f'  {ip:<40.40}{sr.n:>7}{len(sr.ports):>6}  ', ''), (k, 'warn')])
+    if benign:
+        o.append([]); o.append([(T(f'Listées mais seulement « usage du service » ({len(benign)}) : à vérifier (faux positifs ?)',
+                                   f'Listed but only "service use" ({len(benign)}): to check (false positives?)'), 'title')])
+        for ip, sr in sorted(benign, key=lambda x: -x[1].n)[:5]:
+            (pp, nn), _ = sr.ports.most_common(1)[0]
+            o.append([(f'  {ip:<40.40}{sr.n:>7}  {nn}/{pp}', 'dim')])
+    return o
+
+
 def header(st, show_priv=True):
     up = time.time() - st.t0
     per_s = st.atrate
@@ -354,6 +469,8 @@ def header(st, show_priv=True):
           (T(f" (dont {st.seen_priv * f:,.0f} tentatives de {npriv} adresses privées : V pour les voir)",
              f" (of which {st.seen_priv * f:,.0f} attempts from {npriv} private addresses: V to see them)").replace(',', ' ') if npriv and not show_priv else '') +
           (T(f" · détail : 1 paquet sur {f:.0f}", f" · detail: 1 packet in {f:.0f}") if f > 1.05 else '') +
+          (T(f" · liste : {pct(*coverage_attacks(st, show_priv)).strip()} des sources attaquantes",
+             f" · list: {pct(*coverage_attacks(st, show_priv)).strip()} of attacking sources") if st.feed.n else '') +
           (T(f" · SYN cookies {syncook}", f" · SYN cookies {syncook}") if syncook else '') +
           (T(f" · connexions perdues {ldrop}", f" · dropped connections {ldrop}") if ldrop else ''))
     return l1, l2
@@ -363,7 +480,7 @@ def summary(st, top=15):
     l1, l2 = header(st)
     print(l1); print(l2); print()
     print(T('Sources', 'Sources'))
-    print(f"{'':<40} {T('Tent.', 'Hits'):>7} {'Ports':>5}  {T('Dernier', 'Last'):>6}  {T('Type', 'Kind'):<17} {T('Port', 'Port'):<10} {T('Cible', 'Target')}")
+    print(f"{'':<40} {T('Tent.', 'Hits'):>7} {'Ports':>5}  {T('Dernier', 'Last'):>6}  {(T('Liste', 'List') + '    ') if st.feed.n else ''}{T('Type', 'Kind'):<17} {T('Port', 'Port'):<10} {T('Cible', 'Target')}")
     for line in rows_sources(st, 'n', False, '')[:top]: print(''.join(t for t, _ in line).rstrip())
     print(); print(T('Ports visés', 'Ports targeted'))
     print(f"{'Port':<12}{'Service':<15}{T('Tent.', 'Hits'):>8} {'Sources':>8}   {T('Cible', 'Target')}")
@@ -371,7 +488,9 @@ def summary(st, top=15):
 
 
 def run_once(sec):
-    sock = open_capture(); st = State(); end = time.time() + sec; nxt = time.time() + 1
+    sock = open_capture(); st = State()
+    if FEED_ARG: st.feed.load(FEED_ARG)
+    end = time.time() + sec; nxt = time.time() + 1
     kstats(sock)
     while time.time() < end:
         select.select([sock], [], [], 0.1)
@@ -379,6 +498,9 @@ def run_once(sec):
         time.sleep(0.1 * (1 - CPU_BUDGET)) if st.factor() > 1 else None
         if time.time() >= nxt: tick(sock, st); nxt += 1
     tick(sock, st); summary(st)
+    if FEED_ARG:
+        print(); print(T('Liste', 'List'))
+        for line in rows_feed(st, False): print(''.join(t for t, _ in line).rstrip())
 
 
 def ui(scr):
@@ -396,6 +518,7 @@ def ui(scr):
             except curses.error: pass
 
     sock = open_capture(); st = State(); kstats(sock)
+    if FEED_ARG: st.feed.load(FEED_ARG)
     page = 0; sort = 0; top = 0; sel = 0; paused = False; priv = False; flt = ''; nxt = time.time() + 1
     nrefresh = time.time() + 10; nfw = 12; detail = None; frozen = None; about = False; otop = 0
     while True:
@@ -413,7 +536,8 @@ def ui(scr):
         put(1, 0, l2 + '   ' + spark(st.rate, 30), A['title'])
         nsrc = sum(1 for ip in st.src if priv or not private(ip))
         nprt = sum(1 for k, v in st.port_src.items() if priv or any(not private(x) for x in v))
-        tabs = [f'1 Sources ({nsrc})', f'2 Ports ({nprt})']
+        tabs = [f'1 Sources ({nsrc})', f'2 Ports ({nprt})',
+                T('3 Liste', '3 List') + (f' ({pct(*coverage_attacks(st, priv)).strip()})' if st.feed.n else '')]
         x = 0
         for i, t in enumerate(tabs): put(2, x, f' {t} ', curses.A_REVERSE if i == page else A['dim']); x += len(t) + 3
         info = (T('tri : ', 'sort: ') + SORTS[sort][1] if page == 0 else '') + (T(' · filtre : ', ' · filter: ') + flt if flt else '') + \
@@ -438,15 +562,18 @@ def ui(scr):
             put(h - 1, 0, T(' Échap/Entrée retour · Q quitter', ' Esc/Enter back · Q quit').ljust(w), curses.A_REVERSE)
         else:
             if page == 0:
-                put(3, 0, f"{T('Source', 'Source'):<40} {T('Tent.', 'Hits'):>7} {'Ports':>5}  {T('Dernier', 'Last'):>6}  {T('Type', 'Kind'):<17} {'Port':<10} {T('Cible', 'Target')}".ljust(w), A['b'])
+                put(3, 0, f"{T('Source', 'Source'):<40} {T('Tent.', 'Hits'):>7} {'Ports':>5}  {T('Dernier', 'Last'):>6}  {(T('Liste', 'List') + '    ') if st.feed.n else ''}{T('Type', 'Kind'):<17} {'Port':<10} {T('Cible', 'Target')}".ljust(w), A['b'])
                 ips = [ip for ip, s in sorted(((ip, s) for ip, s in st.src.items() if (priv or not private(ip))
                        and (not flt or flt in ip or any(flt == str(p) for _, p in s.ports))),
                        key={'n': lambda x: -x[1].n, 'ports': lambda x: (-len(x[1].ports), -x[1].n), 'last': lambda x: -x[1].last}[SORTS[sort][0]])]
                 body = rows_sources(st, SORTS[sort][0], priv, flt)
                 if paused and frozen and frozen[0] == (page, sort, priv, flt): body, ips = frozen[2], frozen[3]
-            else:
+            elif page == 1:
                 put(3, 0, f"{'Port':<12}{'Service':<15}{T('Tent.', 'Hits'):>8} {'Sources':>8}   {T('Cible', 'Target')}".ljust(w), A['b'])
                 body = rows_ports(st, priv, flt); ips = []
+                if paused and frozen and frozen[0] == (page, sort, priv, flt): body = frozen[2]
+            else:
+                body = rows_feed(st, priv); ips = []
                 if paused and frozen and frozen[0] == (page, sort, priv, flt): body = frozen[2]
             if paused and not (frozen and frozen[0] == (page, sort, priv, flt)): frozen = ((page, sort, priv, flt), (l1, l2), body, ips)
             sel = max(0, min(sel, len(body) - 1)); top = max(0, min(top, sel)); top = max(top, sel - vis + 1)
@@ -459,8 +586,8 @@ def ui(scr):
                 put(5, 2, T(f'{hidden} source(s) d\'adresses privées (réseau local, tunnels) masquées : appuyez sur V pour les afficher',
                             f'{hidden} source(s) with private addresses (local network, tunnels) hidden: press V to show them') if hidden else
                     T('rien pour l\'instant : les tentatives apparaissent dès qu\'elles arrivent', 'nothing yet: attempts show as soon as they arrive'), A['warn' if hidden else 'dim'])
-            put(h - 1, 0, T(' 1-2 page · ↑↓ choisir · Entrée détail · T tri · / filtre · V privées · P pause · H aide · A à propos · Q quitter',
-                            ' 1-2 page · ↑↓ select · Enter detail · S sort · / filter · V private · P pause · H help · A about · Q quit').ljust(w), curses.A_REVERSE)
+            put(h - 1, 0, T(' 1-3 page · ↑↓ choisir · Entrée détail · T tri · / filtre · V privées · P pause · F liste · H aide · A à propos · Q quitter',
+                            ' 1-3 page · ↑↓ select · Enter detail · S sort · / filter · V private · P pause · F list · H help · A about · Q quit').ljust(w), curses.A_REVERSE)
         scr.refresh()
         k = scr.getch()
         if k == -1: continue
@@ -475,8 +602,19 @@ def ui(scr):
         if detail:
             if k in (27, 10, 13, curses.KEY_ENTER, curses.KEY_BACKSPACE): detail = None
             continue
-        if k in (ord('1'), ord('2')): page = k - ord('1'); sel = top = 0
-        elif k == 9: page = 1 - page; sel = top = 0
+        if k in (ord('1'), ord('2'), ord('3')): page = k - ord('1'); sel = top = 0
+        elif k == 9: page = (page + 1) % 3; sel = top = 0
+        elif k in (ord('f'), ord('F')):
+            d = feed_default() if not st.feed.where else st.feed.where
+            q = T(f' liste à charger (adresse web ou fichier) [{re.sub(r"/v1/[0-9a-f]{34}", "/v1/…", d) or "—"}] : ',
+                  f' list to load (URL or file) [{re.sub(r"/v1/[0-9a-f]{34}", "/v1/…", d) or "—"}]: ')
+            curses.echo(); curses.curs_set(1); put(h - 1, 0, q.ljust(w), curses.A_REVERSE); scr.timeout(-1)
+            try: ans = scr.getstr(h - 1, min(len(q), w - 2), 300).decode(errors='ignore').strip()
+            except curses.error: ans = ''
+            scr.timeout(100); curses.noecho(); curses.curs_set(0)
+            if ans.lower() not in ('q', 'esc'):
+                put(h - 1, 0, T(' chargement…', ' loading…').ljust(w), curses.A_REVERSE); scr.refresh()
+                st.feed.load(ans or d); page = 2; sel = top = 0; frozen = None
         elif k in (ord('t'), ord('T'), ord('s'), ord('S')): sort = (sort + 1) % len(SORTS)
         elif k in (ord('p'), ord('P'), ord(' ')): paused = not paused; frozen = None
         elif k in (ord('v'), ord('V')): priv = not priv
@@ -522,7 +660,9 @@ def help_lines():
     return [
         (T('Aide', 'Help'), 'title'), ('', ''),
         (T('Touches', 'Keys'), 'title'),
-        (T('  1 / 2 / Tab   page Sources / page Ports', '  1 / 2 / Tab   Sources page / Ports page'), ''),
+        (T('  1 / 2 / 3 / Tab   page Sources / Ports / Liste', '  1 / 2 / 3 / Tab   Sources / Ports / List page'), ''),
+        (T('  F             charger une liste d\'adresses (adresse web ou fichier) : colonne « listée » et taux d\'efficacité (page 3)',
+           '  F             load an address list (URL or file): "listed" column and effectiveness rate (page 3)'), ''),
         (T('  ↑ ↓ PgUp PgDn choisir une ligne', '  ↑ ↓ PgUp PgDn select a line'), ''),
         (T('  Entrée        détail de la source choisie (ports touchés)', '  Enter         detail of the selected source (ports hit)'), ''),
         (T('  T             tri : tentatives, ports, dernier vu', '  S             sort: attempts, ports, last seen'), ''),
@@ -547,7 +687,7 @@ def help_lines():
         (T('  ouvert à certaines sources  autorisé seulement pour des sources (zones, règles enrichies)', '  open to some sources        allowed only for given sources (zones, rich rules)'), ''),
         (T("  aucun service               rien n'écoute sur ce port (± fermé par le pare-feu)", '  no service                  nothing listens on this port (± closed by firewall)'), ''), ('', ''),
         (T('Ligne de commande', 'Command line'), 'title'),
-        ('  wallwatch [--once SEC] [--lang fr|en] [--about] [--help] [--version]', ''),
+        ('  wallwatch [--feed URL|FILE] [--once SEC] [--lang fr|en] [--about] [--help] [--version]', ''),
     ]
 
 

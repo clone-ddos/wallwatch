@@ -1,0 +1,484 @@
+#!/usr/bin/env python3
+# =============================================================================
+#  wallwatch — who is knocking on this server, live, in the terminal (like top / iftop)
+#
+#  Watches the NEW incoming attempts (TCP SYN, UDP, ICMP echo) on every interface, groups them by source and by
+#  port, and tells what it looks like: port scan, brute force, flood, probe. Crossed with what really listens on the
+#  machine and what the firewall (firewalld) lets in.
+#
+#  Read only: changes nothing (no firewall rule, no setting), sends nothing, keeps nothing on disk.
+#  Exact totals come from the kernel; the per-source detail comes from a capture that is filtered in the kernel and
+#  given a fixed CPU budget: under a flood the kernel drops what wallwatch has no time to read, and the header says
+#  "detail: 1 packet in N". Python 3.6+, standard library only, Linux, root.
+#
+#  wallwatch                 full screen (keys at the bottom)
+#  wallwatch --once 30       watch 30 s, print the summary, quit
+#  wallwatch --lang fr|en    language (default: the system's)
+# =============================================================================
+import ctypes, ipaddress, os, re, select, socket, struct, subprocess, sys, time
+from collections import Counter, deque
+
+VERSION = '0.1.0'
+CPU_BUDGET = 0.25          # share of one core given to reading packets
+MAX_SOURCES = 50000
+WINDOW = 300               # "recent" = last 5 minutes
+AUTH_PORTS = {21, 22, 23, 25, 110, 143, 465, 587, 993, 995, 1433, 3306, 3389, 5432, 5900, 8291, 6379, 27017, 2222}
+
+args = sys.argv[1:]
+_lang = args[args.index('--lang') + 1] if '--lang' in args and args.index('--lang') + 1 < len(args) else \
+    (os.environ.get('LC_ALL') or os.environ.get('LANG') or '')
+FR = _lang.lower().startswith('fr')
+
+
+def T(fr, en): return fr if FR else en
+
+
+def sh(*cmd, timeout=10):
+    try:
+        return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, universal_newlines=True,
+                              timeout=timeout).stdout
+    except (OSError, subprocess.SubprocessError): return ''
+
+
+# ── kernel filter: keep only new incoming attempts ───────────────────────────
+# Runs in the kernel on each packet (SOCK_DGRAM: offsets start at the IP header). Keeps: IPv4/IPv6 TCP with SYN and
+# without ACK (non-fragment), UDP, ICMP / ICMPv6. Drops everything this machine sends (PACKET_OUTGOING).
+def bpf_program(eph):
+    LD_W, LD_H, LD_B, LDX_MSH, LD_IND_B, LD_IND_H = 0x20, 0x28, 0x30, 0xb1, 0x50, 0x48
+    AND, JEQ, JSET, RET, JGE, JGT = 0x54, 0x15, 0x45, 0x06, 0x35, 0x25
+    prog = [  # (code, jump-if-true label, jump-if-false label, k) ; labels resolved below
+        ('', LD_W, None, None, 0xfffff004), ('', JEQ, 'drop', None, 4),           # pkttype == OUTGOING
+        ('', LD_B, None, None, 0), ('', AND, None, None, 0xf0),
+        ('', JEQ, 'v4', None, 0x40), ('', JEQ, 'v6', None, 0x60), ('', RET, None, None, 0),
+        ('v4', LD_B, None, None, 9), ('', JEQ, 't4', None, 6), ('', JEQ, 'u4', None, 17), ('', JEQ, 'i4', None, 1),
+        ('', RET, None, None, 0),
+        ('u4', LDX_MSH, None, None, 0), ('', LD_IND_H, None, None, 2), ('', JGE, 'eph', None, eph[0]), ('', RET, None, None, 128),
+        ('i4', LDX_MSH, None, None, 0), ('', LD_IND_B, None, None, 0), ('', JEQ, 'acc', None, 8), ('', RET, None, None, 0),
+        ('t4', LD_H, None, None, 6), ('', JSET, 'drop', None, 0x1fff), ('', LDX_MSH, None, None, 0),
+        ('', LD_IND_B, None, None, 13), ('', AND, None, None, 0x12), ('', JEQ, 'acc', None, 0x02), ('', RET, None, None, 0),
+        ('v6', LD_B, None, None, 6), ('', JEQ, 't6', None, 6), ('', JEQ, 'u6', None, 17), ('', JEQ, 'i6', None, 58),
+        ('', RET, None, None, 0),
+        ('u6', LD_H, None, None, 42), ('', JGE, 'eph', None, eph[0]), ('', RET, None, None, 128),
+        ('i6', LD_B, None, None, 40), ('', JEQ, 'acc', None, 128), ('', RET, None, None, 0),
+        ('t6', LD_B, None, None, 53), ('', AND, None, None, 0x12), ('', JEQ, 'acc', None, 0x02), ('', RET, None, None, 0),
+        ('eph', JGT, 'acc', 'drop', eph[1]),      # A >= first ephemeral port: an answer unless above the range
+        ('acc', RET, None, None, 128), ('drop', RET, None, None, 0)]
+    pos = {lab: i for i, (lab, *_) in enumerate(prog) if lab}
+    assert len(prog) < 256
+    out = b''
+    for i, (_, code, jt, jf, k) in enumerate(prog):
+        t = pos[jt] - i - 1 if jt else 0; f = pos[jf] - i - 1 if jf else 0
+        out += struct.pack('HBBI', code, t, f, k & 0xffffffff)
+    return out, len(prog)
+
+
+def open_capture():
+    s = socket.socket(socket.AF_PACKET, socket.SOCK_DGRAM, socket.htons(0x0003))   # ETH_P_ALL
+    code, n = bpf_program(eph_range())
+    buf = ctypes.create_string_buffer(code)
+    fprog = struct.pack('HL', n, ctypes.addressof(buf))
+    s.setsockopt(socket.SOL_SOCKET, 26, fprog)                                        # SO_ATTACH_FILTER
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4 << 20)
+    s.setblocking(False)
+    return s
+
+
+def kstats(s):
+    # PACKET_STATISTICS: packets accepted by the filter since the last call (exact), and those dropped for lack of time
+    try:
+        p, d = struct.unpack('II', s.getsockopt(263, 6, 8))
+        return p, d
+    except OSError: return 0, 0
+
+
+# ── what the machine exposes ─────────────────────────────────────────────────
+def listening():
+    ports = {'tcp': set(), 'udp': set()}
+    for proto, files in (('tcp', ('/proc/net/tcp', '/proc/net/tcp6')), ('udp', ('/proc/net/udp', '/proc/net/udp6'))):
+        for f in files:
+            try:
+                for l in open(f).read().splitlines()[1:]:
+                    x = l.split()
+                    if proto == 'tcp' and x[3] != '0A': continue
+                    if proto == 'udp' and x[2].endswith(':0000') is False: continue
+                    ports[proto].add(int(x[1].rsplit(':', 1)[1], 16))
+            except (OSError, IndexError, ValueError): pass
+    return ports
+
+
+def fw_open():
+    # what firewalld lets in: {(proto, port): 'all' | 'some'} ('some' = only for given sources: rich rules, source
+    # zones). None = firewalld not active (unknown).
+    if sh('systemctl', 'is-active', 'firewalld').strip() != 'active': return None
+    svc_ports = {}
+
+    def ports_of(v):
+        if v not in svc_ports:
+            svc_ports[v] = [q for q in sh('firewall-cmd', '--info-service=' + v).split() if re.match(r'^\d+(-\d+)?/(tcp|udp)$', q)]
+        return svc_ports[v]
+
+    def add(op, spec, how):
+        m = re.match(r'^(\d+)(?:-(\d+))?/(tcp|udp)$', spec)
+        if m:
+            for n in range(int(m.group(1)), int(m.group(2) or m.group(1)) + 1):
+                if op.get((m.group(3), n)) != 'all': op[(m.group(3), n)] = how
+    op = {}
+    default = sh('firewall-cmd', '--get-default-zone').strip()
+    zones = {}
+    for l in sh('firewall-cmd', '--get-active-zones').splitlines():
+        if l and not l.startswith(' '): cur = l.split()[0]; zones[cur] = False
+        elif 'sources:' in l: zones[cur] = True
+    zones.setdefault(default, False)
+    for z, by_source in zones.items():
+        how = 'some' if by_source else 'all'
+        for v in sh('firewall-cmd', '--zone=' + z, '--list-services').split():
+            for q in ports_of(v): add(op, q, how)
+        for q in sh('firewall-cmd', '--zone=' + z, '--list-ports').split(): add(op, q, how)
+        for r in sh('firewall-cmd', '--zone=' + z, '--list-rich-rules').splitlines():
+            if 'accept' not in r: continue
+            m = re.search(r'port port="?([\d-]+)"? protocol="?(tcp|udp)', r)
+            if m: add(op, m.group(1) + '/' + m.group(2), 'some' if 'source' in r else how)
+            m = re.search(r'service name="?([\w-]+)', r)
+            if m:
+                for q in ports_of(m.group(1)): add(op, q, 'some' if 'source' in r else how)
+    return op
+
+
+def local_addrs():
+    a = set()
+    for l in sh('ip', '-o', 'addr', 'show').splitlines():
+        m = re.search(r'inet6? ([0-9a-f.:]+)/', l)
+        if m: a.add(m.group(1))
+    return a
+
+
+def eph_range():
+    try: lo, hi = map(int, open('/proc/sys/net/ipv4/ip_local_port_range').read().split()); return lo, hi
+    except (OSError, ValueError): return 32768, 60999
+
+
+def rx_packets():
+    n = 0
+    try:
+        for l in open('/proc/net/dev').read().splitlines()[2:]:
+            name, data = l.split(':', 1)
+            if name.strip() != 'lo': n += int(data.split()[1])
+    except (OSError, ValueError, IndexError): pass
+    return n
+
+
+def snmp():
+    out = {}
+    for f in ('/proc/net/snmp', '/proc/net/netstat'):
+        try:
+            lines = open(f).read().splitlines()
+            for h, v in zip(lines[::2], lines[1::2]):
+                p = h.split(':')[0]
+                for k, x in zip(h.split()[1:], v.split()[1:]): out[p + '.' + k] = int(x)
+        except (OSError, ValueError): pass
+    return out
+
+
+# ── state ────────────────────────────────────────────────────────────────────
+class Src:
+    __slots__ = ('n', 'ports', 'first', 'last', 'recent', 'proto')
+
+    def __init__(self, now):
+        self.n = 0; self.ports = Counter(); self.first = now; self.last = now; self.recent = deque(); self.proto = Counter()
+
+
+class State:
+    def __init__(self):
+        self.t0 = time.time(); self.src = {}; self.port_src = {}; self.port_n = Counter()
+        self.seen = 0; self.read = 0; self.exact = 0; self.dropped = 0
+        self.hist = deque(maxlen=10)            # (time, exact total, rx total) for the per-second rates
+        self.rate = deque(maxlen=120)           # (exact attempts per second)
+        self.listen = listening(); self.fw = fw_open(); self.local = local_addrs(); self.eph = eph_range()
+        self.rxrate = 0; self.atrate = 0
+        self.sn0 = snmp(); self.sn = self.sn0
+
+    def add(self, ip, proto, port, now):
+        s = self.src.get(ip)
+        if s is None:
+            if len(self.src) >= MAX_SOURCES:     # forget the least recent sources
+                for k in sorted(self.src, key=lambda k: self.src[k].last)[:MAX_SOURCES // 10]: del self.src[k]
+            s = self.src[ip] = Src(now)
+        s.n += 1; s.last = now; s.ports[(proto, port)] += 1; s.proto[proto] += 1; s.recent.append(now)
+        while s.recent and s.recent[0] < now - WINDOW: s.recent.popleft()
+        self.port_n[(proto, port)] += 1
+        self.port_src.setdefault((proto, port), set()).add(ip)
+        self.seen += 1
+
+    def target(self, proto, port):
+        if proto == 'icmp': return ('ping', 'dim')
+        if port not in self.listen.get(proto, ()): return (T('aucun service', 'no service'), 'dim')
+        if self.fw is not None and (proto, port) not in self.fw: return (T('fermé par le pare-feu', 'closed by firewall'), 'ok')
+        if self.fw is not None and self.fw[(proto, port)] == 'some': return (T('ouvert à certaines sources', 'open to some sources'), 'dim')
+        return (T('service joignable', 'service reachable'), 'warn')
+
+    def kind(self, s, now):
+        rate = len([t for t in s.recent if t > now - 10]) / 10 * self.factor()
+        nports = len(s.ports)
+        if rate >= 100: return (T('inondation', 'flood'), 'bad')
+        if nports >= 10: return (T('balayage', 'port scan'), 'bad')
+        hot = s.ports.most_common(1)[0]
+        if nports == 1 and hot[0][0] != 'icmp' and hot[0][1] not in AUTH_PORTS and hot[0][1] in self.listen.get(hot[0][0], ()) \
+                and (self.fw is None or self.fw.get(hot[0]) == 'all'):
+            return (T('usage du service', 'service use'), 'dim')
+        if hot[0][1] in AUTH_PORTS and hot[0][0] == 'tcp' and hot[1] * self.factor() >= 10: return (T('force brute', 'brute force'), 'bad')
+        if s.n * self.factor() >= 20: return (T('répété', 'repeated'), 'warn')
+        return (T('sondage', 'probe'), 'dim')
+
+    def factor(self):
+        return max(1.0, self.exact / self.read) if self.read else 1.0
+
+
+def parse(pkt, proto_l3, st):
+    # returns (source ip, proto, destination port) or None
+    try:
+        if proto_l3 == 0x0800:
+            ihl = (pkt[0] & 0xf) * 4; p = pkt[9]; src = socket.inet_ntop(socket.AF_INET, pkt[12:16]); l4 = pkt[ihl:]
+            dst = socket.inet_ntop(socket.AF_INET, pkt[16:20])
+        elif proto_l3 == 0x86dd:
+            p = pkt[6]; src = socket.inet_ntop(socket.AF_INET6, pkt[8:24]); l4 = pkt[40:]
+            dst = socket.inet_ntop(socket.AF_INET6, pkt[24:40])
+        else: return None
+    except (IndexError, ValueError, OSError): return None
+    if dst not in st.local: return None                     # routed through, not for this machine
+    if src in st.local: return None                         # this machine talking to itself
+    if p == 6: return (src, 'tcp', struct.unpack('!H', l4[2:4])[0])
+    if p == 17:
+        port = struct.unpack('!H', l4[2:4])[0]
+        if st.eph[0] <= port <= st.eph[1]: return None      # answers to this machine's own requests
+        return (src, 'udp', port)
+    if p in (1, 58):
+        if l4[0] in (8, 128): return (src, 'icmp', 0)        # echo request only
+    return None
+
+
+def private(ip):
+    try: return not ipaddress.ip_address(ip).is_global
+    except ValueError: return True
+
+
+def pump(sock, st, deadline):
+    # read packets until the CPU budget of this slice is spent; the kernel drops the rest (counted)
+    now = time.time()
+    while time.time() < deadline:
+        try: pkt, addr = sock.recvfrom(128)
+        except (BlockingIOError, InterruptedError): break
+        st.read += 1
+        r = parse(pkt, addr[1], st)
+        if r: st.add(r[0], r[1], r[2], now)
+
+
+def tick(sock, st):
+    p, d = kstats(sock); st.exact += p; st.dropped += d
+    st.rate.append(p)
+    t = time.time(); st.hist.append((t, st.exact, rx_packets()))
+    if len(st.hist) > 1:
+        (t0, e0, r0), (t1, e1, r1) = st.hist[0], st.hist[-1]
+        st.rxrate = (r1 - r0) / max(0.1, t1 - t0); st.atrate = (e1 - e0) / max(0.1, t1 - t0)
+    st.sn = snmp()
+
+
+def fmt_age(sec):
+    sec = int(sec)
+    return f'{sec} s' if sec < 60 else f'{sec // 60} min' if sec < 3600 else f'{sec // 3600} h'
+
+
+def spark(vals, width=30):
+    v = list(vals)[-width:]; top = max(v + [1]); ch = '▁▂▃▄▅▆▇█'
+    return ''.join(ch[min(7, int(x / top * 7.99))] for x in v)
+
+
+# ── views ────────────────────────────────────────────────────────────────────
+SORTS = [('n', T('tentatives', 'attempts')), ('ports', T('ports', 'ports')), ('last', T('dernier', 'last'))]
+
+
+def rows_sources(st, sort, show_private, flt):
+    now = time.time(); out = []
+    for ip, s in st.src.items():
+        if not show_private and private(ip): continue
+        if flt and flt not in ip and not any(flt == str(p) for _, p in s.ports): continue
+        out.append((ip, s))
+    key = {'n': lambda x: -x[1].n, 'ports': lambda x: (-len(x[1].ports), -x[1].n), 'last': lambda x: -x[1].last}[sort]
+    out.sort(key=key)
+    lines = []
+    for ip, s in out:
+        (proto, port), _ = s.ports.most_common(1)[0]
+        tgt, tst = st.target(proto, port)
+        k, kst = st.kind(s, now)
+        pname = 'ping' if proto == 'icmp' else f'{port}/{proto}'
+        lines.append([(f'{ip:<40.40} {s.n:>7} {len(s.ports):>5}  {fmt_age(now - s.last):>6}  ', ''), (f'{k:<17} ', kst),
+                      (f'{pname:<10} ', 'b'), (tgt, tst)])
+    return lines
+
+
+def rows_ports(st, show_private, flt):
+    lines = []
+    for (proto, port), n in st.port_n.most_common():
+        srcs = st.port_src[(proto, port)]
+        if not show_private: srcs = {x for x in srcs if not private(x)}
+        if not srcs: continue
+        if flt and flt != str(port): continue
+        try: svc = socket.getservbyport(port, proto) if proto != 'icmp' else 'echo'
+        except OSError: svc = ''
+        tgt, tst = st.target(proto, port)
+        pname = 'ping' if proto == 'icmp' else f'{port}/{proto}'
+        dist = T('  ← distribué', '  ← distributed') if len(srcs) >= 20 else ''
+        lines.append([(f'{pname:<12}{svc[:14]:<15}{n:>8} {len(srcs):>8}   ', ''), (tgt, tst), (dist, 'bad')])
+    return lines
+
+
+def header(st):
+    up = time.time() - st.t0
+    per_s = st.atrate
+    syncook = st.sn.get('TcpExt.SyncookiesSent', 0) - st.sn0.get('TcpExt.SyncookiesSent', 0)
+    ldrop = st.sn.get('TcpExt.ListenDrops', 0) - st.sn0.get('TcpExt.ListenDrops', 0)
+    f = st.factor()
+    l1 = (f"wallwatch — {socket.gethostname()} — " + T('depuis ', 'for ') + fmt_age(up) +
+          T(f" — reçu {st.rxrate:,.0f} paq/s — tentatives {per_s:,.0f}/s", f" — in {st.rxrate:,.0f} pkt/s — attempts {per_s:,.0f}/s").replace(',', ' '))
+    l2 = (T(f"total {st.seen * f:,.0f} tentatives · {len(st.src):,} sources", f"total {st.seen * f:,.0f} attempts · {len(st.src):,} sources").replace(',', ' ') +
+          (T(f" · détail : 1 paquet sur {f:.0f}", f" · detail: 1 packet in {f:.0f}") if f > 1.05 else '') +
+          (T(f" · SYN cookies {syncook}", f" · SYN cookies {syncook}") if syncook else '') +
+          (T(f" · connexions perdues {ldrop}", f" · dropped connections {ldrop}") if ldrop else ''))
+    return l1, l2
+
+
+def summary(st, top=15):
+    l1, l2 = header(st)
+    print(l1); print(l2); print()
+    print(T('Sources', 'Sources'))
+    print(f"{'':<40} {T('Tent.', 'Hits'):>7} {'Ports':>5}  {T('Dernier', 'Last'):>6}  {T('Type', 'Kind'):<17} {T('Port', 'Port'):<10} {T('Cible', 'Target')}")
+    for line in rows_sources(st, 'n', False, '')[:top]: print(''.join(t for t, _ in line).rstrip())
+    print(); print(T('Ports visés', 'Ports targeted'))
+    print(f"{'Port':<12}{'Service':<15}{T('Tent.', 'Hits'):>8} {'Sources':>8}   {T('Cible', 'Target')}")
+    for line in rows_ports(st, False, '')[:top]: print(''.join(t for t, _ in line).rstrip())
+
+
+def run_once(sec):
+    sock = open_capture(); st = State(); end = time.time() + sec; nxt = time.time() + 1
+    kstats(sock)
+    while time.time() < end:
+        select.select([sock], [], [], 0.1)
+        pump(sock, st, time.time() + 0.1 * CPU_BUDGET)
+        time.sleep(0.1 * (1 - CPU_BUDGET)) if st.factor() > 1 else None
+        if time.time() >= nxt: tick(sock, st); nxt += 1
+    tick(sock, st); summary(st)
+
+
+def ui(scr):
+    import curses
+    curses.curs_set(0); curses.use_default_colors(); scr.timeout(100)
+    pal = {'title': (curses.COLOR_CYAN, curses.A_BOLD), 'ok': (curses.COLOR_GREEN, 0), 'warn': (curses.COLOR_YELLOW, 0),
+           'bad': (curses.COLOR_RED, curses.A_BOLD), 'dim': (-1, curses.A_DIM), 'b': (-1, curses.A_BOLD)}
+    A = {'': 0}
+    for i, (k, (c, a)) in enumerate(pal.items(), 1): curses.init_pair(i, c, -1); A[k] = curses.color_pair(i) | a
+
+    def put(y, x, s, a=0):
+        h, w = scr.getmaxyx()
+        if 0 <= y < h and x < w:
+            try: scr.addstr(y, x, s[:max(0, w - x - (1 if y == h - 1 else 0))], a)
+            except curses.error: pass
+
+    sock = open_capture(); st = State(); kstats(sock)
+    page = 0; sort = 0; top = 0; sel = 0; paused = False; priv = False; flt = ''; nxt = time.time() + 1
+    nrefresh = time.time() + 10; nfw = 12; detail = None
+    while True:
+        if not paused:
+            pump(sock, st, time.time() + 0.1 * CPU_BUDGET)
+        else:
+            kstats(sock)
+        if time.time() >= nxt:
+            if not paused: tick(sock, st)
+            nxt += 1
+        if time.time() >= nrefresh:   # listening ports every 10 s; firewalld (costly: firewall-cmd) every 2 min
+            st.listen = listening(); st.local = local_addrs(); nrefresh = time.time() + 10; nfw -= 1
+            if nfw <= 0: st.fw = fw_open(); nfw = 12
+        h, w = scr.getmaxyx(); scr.erase()
+        l1, l2 = header(st)
+        put(0, 0, l1.ljust(w), curses.A_REVERSE | curses.A_BOLD)
+        put(1, 0, l2 + '   ' + spark(st.rate, 30), A['title'])
+        tabs = [T('1 Sources', '1 Sources'), T('2 Ports', '2 Ports')]
+        x = 0
+        for i, t in enumerate(tabs): put(2, x, f' {t} ', curses.A_REVERSE if i == page else A['dim']); x += len(t) + 3
+        info = (T('tri : ', 'sort: ') + SORTS[sort][1] if page == 0 else '') + (T(' · filtre : ', ' · filter: ') + flt if flt else '') + \
+               (T(' · privées incluses', ' · private included') if priv else '') + (T(' · PAUSE', ' · PAUSED') if paused else '')
+        put(2, x + 2, info, A['warn'] if paused else A['dim'])
+        vis = h - 5
+        if detail and detail in st.src:
+            s = st.src[detail]; now = time.time()
+            put(4, 0, detail, A['title'])
+            put(5, 0, T(f'{s.n} tentatives · {len(s.ports)} ports · vue il y a {fmt_age(now - s.first)}, dernière il y a {fmt_age(now - s.last)}',
+                        f'{s.n} attempts · {len(s.ports)} ports · first {fmt_age(now - s.first)} ago, last {fmt_age(now - s.last)} ago'))
+            k, kst = st.kind(s, now); put(6, 0, k, A[kst])
+            for r, ((proto, port), n) in enumerate(s.ports.most_common(max(0, vis - 4))):
+                tgt, tst = st.target(proto, port)
+                put(8 + r, 2, f"{('ping' if proto == 'icmp' else f'{port}/{proto}'):<12}{n:>7}  ")
+                put(8 + r, 23, tgt, A[tst])
+            put(h - 1, 0, T(' Échap/Entrée retour · Q quitter', ' Esc/Enter back · Q quit').ljust(w), curses.A_REVERSE)
+        else:
+            if page == 0:
+                put(3, 0, f"{T('Source', 'Source'):<40} {T('Tent.', 'Hits'):>7} {'Ports':>5}  {T('Dernier', 'Last'):>6}  {T('Type', 'Kind'):<17} {'Port':<10} {T('Cible', 'Target')}".ljust(w), A['b'])
+                ips = [ip for ip, s in sorted(((ip, s) for ip, s in st.src.items() if (priv or not private(ip))
+                       and (not flt or flt in ip or any(flt == str(p) for _, p in s.ports))),
+                       key={'n': lambda x: -x[1].n, 'ports': lambda x: (-len(x[1].ports), -x[1].n), 'last': lambda x: -x[1].last}[SORTS[sort][0]])]
+                body = rows_sources(st, SORTS[sort][0], priv, flt)
+            else:
+                put(3, 0, f"{'Port':<12}{'Service':<15}{T('Tent.', 'Hits'):>8} {'Sources':>8}   {T('Cible', 'Target')}".ljust(w), A['b'])
+                body = rows_ports(st, priv, flt); ips = []
+            sel = max(0, min(sel, len(body) - 1)); top = max(0, min(top, sel)); top = max(top, sel - vis + 1)
+            for r, line in enumerate(body[top:top + vis]):
+                x = 0
+                for t, stl in line:
+                    put(4 + r, x, t, A.get(stl, 0) | (curses.A_REVERSE if page == 0 and top + r == sel else 0)); x += len(t)
+            if not body:
+                put(5, 2, T('rien pour l\'instant : les tentatives apparaissent dès qu\'elles arrivent', 'nothing yet: attempts show as soon as they arrive'), A['dim'])
+            put(h - 1, 0, T(' 1-2 page · ↑↓ choisir · Entrée détail · T tri · / filtre · V privées · P pause · Q quitter',
+                            ' 1-2 page · ↑↓ select · Enter detail · S sort · / filter · V private · P pause · Q quit').ljust(w), curses.A_REVERSE)
+        scr.refresh()
+        k = scr.getch()
+        if k == -1: continue
+        if k in (ord('q'), ord('Q')): return
+        if detail:
+            if k in (27, 10, 13, curses.KEY_ENTER, curses.KEY_BACKSPACE): detail = None
+            continue
+        if k in (ord('1'), ord('2')): page = k - ord('1'); sel = top = 0
+        elif k == 9: page = 1 - page; sel = top = 0
+        elif k in (ord('t'), ord('T'), ord('s'), ord('S')): sort = (sort + 1) % len(SORTS)
+        elif k in (ord('p'), ord('P'), ord(' ')): paused = not paused
+        elif k in (ord('v'), ord('V')): priv = not priv
+        elif k == curses.KEY_DOWN: sel += 1
+        elif k == curses.KEY_UP: sel -= 1
+        elif k == curses.KEY_NPAGE: sel += vis
+        elif k == curses.KEY_PPAGE: sel -= vis
+        elif k in (10, 13, curses.KEY_ENTER) and page == 0 and 0 <= sel < len(ips): detail = ips[sel]
+        elif k == ord('/'):
+            curses.echo(); curses.curs_set(1); put(h - 1, 0, (T(' filtre (adresse ou port, vide = aucun) : ', ' filter (address or port, empty = none): ')).ljust(w), curses.A_REVERSE)
+            scr.timeout(-1)
+            try: flt = scr.getstr(h - 1, len(T(' filtre (adresse ou port, vide = aucun) : ', ' filter (address or port, empty = none): ')), 40).decode(errors='ignore').strip()
+            except curses.error: flt = ''
+            scr.timeout(100); curses.noecho(); curses.curs_set(0); sel = top = 0
+        sel = max(0, sel)
+
+
+def main():
+    if '--version' in args: print(VERSION); return
+    if not sys.platform.startswith('linux'): print('Linux only'); sys.exit(1)
+    if os.geteuid() != 0: print(T('à lancer en root (la capture des paquets demande root)', 'run it as root (packet capture needs root)')); sys.exit(1)
+    if '--once' in args:
+        i = args.index('--once'); sec = int(args[i + 1]) if i + 1 < len(args) and args[i + 1].isdigit() else 30
+        run_once(sec); return
+    if not sys.stdout.isatty(): run_once(30); return
+    import curses, locale
+    for lc in ('', 'C.UTF-8', 'C.utf8', 'en_US.UTF-8'):
+        try: locale.setlocale(locale.LC_ALL, lc); break
+        except locale.Error: pass
+    os.environ.setdefault('ESCDELAY', '25')
+    curses.wrapper(ui)
+
+
+if __name__ == '__main__':
+    try: main()
+    except KeyboardInterrupt: pass

@@ -397,7 +397,7 @@ def ui(scr):
 
     sock = open_capture(); st = State(); kstats(sock)
     page = 0; sort = 0; top = 0; sel = 0; paused = False; priv = False; flt = ''; nxt = time.time() + 1
-    nrefresh = time.time() + 10; nfw = 12; detail = None; frozen = None
+    nrefresh = time.time() + 10; nfw = 12; detail = None; frozen = None; about = False; otop = 0
     while True:
         pump(sock, st, time.time() + 0.1 * CPU_BUDGET)    # always: the pause only freezes the screen
         if time.time() >= nxt:
@@ -420,7 +420,12 @@ def ui(scr):
                (T(' · privées incluses', ' · private included') if priv else '') + (T(' · PAUSE : affichage figé, la capture continue', ' · PAUSED: screen frozen, capture goes on') if paused else '')
         put(2, x + 2, info, A['warn'] if paused else A['dim'])
         vis = h - 5
-        if detail and detail in st.src:
+        if about:
+            lines = about_lines() if about == 'about' else help_lines()
+            otop = max(0, min(otop, len(lines) - (h - 5)))
+            for r, (t, stl) in enumerate(lines[otop:otop + h - 5]): put(4 + r, 2, t, A.get(stl, 0))
+            put(h - 1, 0, T(' Échap retour · ↑↓ défiler · Q quitter', ' Esc back · ↑↓ scroll · Q quit').ljust(w), curses.A_REVERSE)
+        elif detail and detail in st.src:
             s = st.src[detail]; now = time.time()
             put(4, 0, detail, A['title'])
             put(5, 0, T(f'{s.n} tentatives · {len(s.ports)} ports · vue il y a {fmt_age(now - s.first)}, dernière il y a {fmt_age(now - s.last)}',
@@ -454,12 +459,19 @@ def ui(scr):
                 put(5, 2, T(f'{hidden} source(s) d\'adresses privées (réseau local, tunnels) masquées : appuyez sur V pour les afficher',
                             f'{hidden} source(s) with private addresses (local network, tunnels) hidden: press V to show them') if hidden else
                     T('rien pour l\'instant : les tentatives apparaissent dès qu\'elles arrivent', 'nothing yet: attempts show as soon as they arrive'), A['warn' if hidden else 'dim'])
-            put(h - 1, 0, T(' 1-2 page · ↑↓ choisir · Entrée détail · T tri · / filtre · V privées · P pause · Q quitter',
-                            ' 1-2 page · ↑↓ select · Enter detail · S sort · / filter · V private · P pause · Q quit').ljust(w), curses.A_REVERSE)
+            put(h - 1, 0, T(' 1-2 page · ↑↓ choisir · Entrée détail · T tri · / filtre · V privées · P pause · H aide · A à propos · Q quitter',
+                            ' 1-2 page · ↑↓ select · Enter detail · S sort · / filter · V private · P pause · H help · A about · Q quit').ljust(w), curses.A_REVERSE)
         scr.refresh()
         k = scr.getch()
         if k == -1: continue
         if k in (ord('q'), ord('Q')): return
+        if about:
+            if k == curses.KEY_DOWN: otop += 1
+            elif k == curses.KEY_UP: otop = max(0, otop - 1)
+            elif k in (27, 10, 13, ord('a'), ord('A'), ord('h'), ord('H'), ord('?'), curses.KEY_F1): about = False
+            continue
+        if k in (ord('a'), ord('A')): about = 'about'; otop = 0; continue
+        if k in (ord('h'), ord('H'), ord('?'), curses.KEY_F1): about = 'help'; otop = 0; continue
         if detail:
             if k in (27, 10, 13, curses.KEY_ENTER, curses.KEY_BACKSPACE): detail = None
             continue
@@ -482,8 +494,67 @@ def ui(scr):
         sel = max(0, sel)
 
 
+def about_lines():
+    return [
+        (f'wallwatch {VERSION} — free edition', 'title'), ('', ''),
+        (T('Qui frappe à la porte de ce serveur, en direct.', 'Who is knocking on this server, live.'), 'b'),
+        (T("Les nouvelles tentatives entrantes (TCP SYN, UDP, ping) regroupées par source et par port, classées",
+           'New incoming attempts (TCP SYN, UDP, ping) grouped by source and by port, classified'), ''),
+        (T('(balayage, force brute, inondation, sondage, usage normal) et croisées avec les services en écoute',
+           '(port scan, brute force, flood, probe, normal service use) and crossed with the listening services'), ''),
+        (T('et le pare-feu (firewalld).', 'and the firewall (firewalld).'), ''), ('', ''),
+        (T('Lecture seule', 'Read only'), 'title'),
+        (T('  · ne modifie aucune règle ni aucun réglage', '  · changes no firewall rule and no setting'), ''),
+        (T("  · n'écrit rien sur le disque, n'envoie rien, aucune requête réseau", '  · writes nothing to disk, sends nothing, makes no network request'), ''),
+        (T('  · un seul fichier, Python 3 sans dépendance : lisible et vérifiable', '  · one file, Python 3, no dependency: readable and auditable'), ''), ('', ''),
+        (T('Mesure', 'Measurement'), 'title'),
+        (T('  · totaux exacts lus dans le noyau', '  · exact totals read from the kernel'), ''),
+        (T('  · détail par source : capture filtrée dans le noyau, budget CPU fixe ; sous inondation,',
+           '  · per-source detail: kernel-filtered capture, fixed CPU budget; under a flood'), ''),
+        (T('    échantillonné et signalé dans l\'en-tête (« 1 paquet sur N »)', '    it is sampled and the header says so ("1 packet in N")'), ''), ('', ''),
+        (T('Licence', 'License'), 'title'),
+        ('  Apache License 2.0 — © 2026 AIC Ingénierie', ''),
+        (T('  « wallwatch » est un nom d\'AIC Ingénierie, non couvert par la licence.', '  "wallwatch" is a name of AIC Ingénierie, not covered by the license.'), ''),
+    ]
+
+
+def help_lines():
+    return [
+        (T('Aide', 'Help'), 'title'), ('', ''),
+        (T('Touches', 'Keys'), 'title'),
+        (T('  1 / 2 / Tab   page Sources / page Ports', '  1 / 2 / Tab   Sources page / Ports page'), ''),
+        (T('  ↑ ↓ PgUp PgDn choisir une ligne', '  ↑ ↓ PgUp PgDn select a line'), ''),
+        (T('  Entrée        détail de la source choisie (ports touchés)', '  Enter         detail of the selected source (ports hit)'), ''),
+        (T('  T             tri : tentatives, ports, dernier vu', '  S             sort: attempts, ports, last seen'), ''),
+        (T('  /             filtre : une adresse (ou un début) ou un port', '  /             filter: an address (or its start) or a port'), ''),
+        (T('  V             afficher aussi les adresses privées (réseau local, tunnels)', '  V             also show private addresses (local network, tunnels)'), ''),
+        (T("  P / Espace    pause : fige l'écran, la capture continue", '  P / Space     pause: freezes the screen, capture goes on'), ''),
+        (T('  H / ?         cette aide       A   à propos       Q   quitter', '  H / ?         this help        A   about          Q   quit'), ''), ('', ''),
+        (T('En-tête', 'Header'), 'title'),
+        (T('  reçu        paquets entrants par seconde, toutes interfaces (noyau)', '  in          incoming packets per second, every interface (kernel)'), ''),
+        (T('  tentatives  nouvelles tentatives par seconde ; graphique : 30 dernières secondes', '  attempts    new attempts per second; graph: last 30 seconds'), ''),
+        (T('  1 paquet sur N   détail échantillonné (inondation) ; SYN cookies / connexions perdues : signes d\'inondation SYN',
+           '  1 packet in N    detail sampled (flood); SYN cookies / dropped connections: signs of a SYN flood'), ''), ('', ''),
+        (T('Type', 'Kind'), 'title'),
+        (T('  inondation        ≥ 100 tentatives/s depuis la source (sur 10 s)', '  flood             ≥ 100 attempts/s from the source (over 10 s)'), ''),
+        (T('  balayage          ≥ 10 ports différents', '  port scan         ≥ 10 different ports'), ''),
+        (T("  force brute       ≥ 10 tentatives sur un port d'authentification (SSH, RDP, bases, mail…)", '  brute force       ≥ 10 attempts on a login port (SSH, RDP, databases, mail…)'), ''),
+        (T('  usage du service  un seul port, service joignable et ouvert à tous (DNS, web…)', '  service use       one port, service reachable and open to all (DNS, web…)'), ''),
+        (T('  répété / sondage  ≥ 20 tentatives / quelques tentatives', '  repeated / probe  ≥ 20 attempts / a few attempts'), ''), ('', ''),
+        (T('Cible', 'Target'), 'title'),
+        (T('  service joignable           un programme écoute et le pare-feu laisse passer', '  service reachable           a program listens and the firewall lets it in'), ''),
+        (T('  fermé par le pare-feu       un programme écoute mais firewalld bloque', '  closed by firewall          a program listens but firewalld blocks'), ''),
+        (T('  ouvert à certaines sources  autorisé seulement pour des sources (zones, règles enrichies)', '  open to some sources        allowed only for given sources (zones, rich rules)'), ''),
+        (T("  aucun service               rien n'écoute sur ce port (± fermé par le pare-feu)", '  no service                  nothing listens on this port (± closed by firewall)'), ''), ('', ''),
+        (T('Ligne de commande', 'Command line'), 'title'),
+        ('  wallwatch [--once SEC] [--lang fr|en] [--about] [--help] [--version]', ''),
+    ]
+
+
 def main():
     if '--version' in args: print(VERSION); return
+    if '--about' in args: print('\n'.join(t for t, _ in about_lines())); return
+    if '--help' in args or '-h' in args: print('\n'.join(t for t, _ in help_lines())); return
     if not sys.platform.startswith('linux'): print('Linux only'); sys.exit(1)
     if os.geteuid() != 0: print(T('à lancer en root (la capture des paquets demande root)', 'run it as root (packet capture needs root)')); sys.exit(1)
     if '--once' in args:

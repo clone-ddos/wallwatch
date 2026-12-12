@@ -11,7 +11,8 @@ Who is knocking on this server, live, in the terminal — like `top` / `iftop`, 
 - One file, Python 3.6+ standard library, Linux, root.
 
 ```
-wallwatch                 full screen (1-2 pages, arrows, Enter detail, S sort, / filter, V private, P pause, Q quit)
+wallwatch                 full screen (1-2 pages, arrows, Enter detail, S sort, / filter, V private, P pause, H help, A about, Q quit)
+wallwatch --help | --about | --version
 wallwatch --once 30       watch 30 s, print the summary
 wallwatch --lang fr|en    (default: English)
 ```

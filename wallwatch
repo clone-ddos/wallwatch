@@ -256,6 +256,16 @@ class State:
         self.rate = deque(maxlen=120)           # (exact attempts per second)
         self.listen = listening(); self.fw = fw_open(); self.local = local_addrs(); self.eph = eph_range()
         self.rxrate = 0; self.atrate = 0; self.feed = Feed(); self.covcache = None
+        self.trusted = Feed(); self.trusted_mt = None; self.load_trusted()
+
+    def load_trusted(self):
+        # your own machines (servers, partners): one address or range per line in TRUSTED; reread when it changes
+        try: mt = os.stat(TRUSTED).st_mtime
+        except OSError: mt = None
+        if mt != self.trusted_mt:
+            self.trusted = Feed()
+            if mt is not None: self.trusted.load(TRUSTED)
+            self.trusted_mt = mt; self.covcache = None
         self.sn0 = snmp(); self.sn = self.sn0
 
     def add(self, ip, proto, port, now):
@@ -281,14 +291,15 @@ class State:
         if self.fw is not None and self.fw[(proto, port)] == 'some': return (T('ouvert à certaines sources', 'open to some sources'), 'dim')
         return (T('service joignable', 'service reachable'), 'warn')
 
-    def kind(self, s, now):
+    def kind(self, s, now, ip=None):
+        if ip is not None and self.trusted.has(ip): return (T('confiance', 'trusted'), 'dim')
         rate = len([t for t in s.recent if t > now - 10]) / 10 * self.factor()
         nports = len(s.ports)
         if rate >= 100: return (T('inondation', 'flood'), 'bad')
         if nports >= 10: return (T('balayage', 'port scan'), 'bad')
         hot = s.ports.most_common(1)[0]
-        if nports == 1 and hot[0][0] != 'icmp' and hot[0][1] not in AUTH_PORTS and hot[0][1] in self.listen.get(hot[0][0], ()) \
-                and (self.fw is None or self.fw.get(hot[0]) == 'all'):
+        if nports <= 4 and all(pp != 'icmp' and nn not in AUTH_PORTS and nn in self.listen.get(pp, ())
+                               and (self.fw is None or self.fw.get((pp, nn)) == 'all') for pp, nn in s.ports):
             return (T('usage du service', 'service use'), 'dim')
         if hot[0][1] in AUTH_PORTS and hot[0][0] == 'tcp' and hot[1] * self.factor() >= 10: return (T('force brute', 'brute force'), 'bad')
         if s.n * self.factor() >= 20: return (T('répété', 'repeated'), 'warn')
@@ -358,8 +369,11 @@ def spark(vals, width=30):
 
 
 # ── views ────────────────────────────────────────────────────────────────────
+TRUSTED = '/etc/wallwatch/trusted'
 KIND_ORDER = [T('inondation', 'flood'), T('balayage', 'port scan'), T('force brute', 'brute force'),
-              T('répété', 'repeated'), T('sondage', 'probe'), T('usage du service', 'service use')]
+              T('répété', 'repeated'), T('sondage', 'probe'), T('usage du service', 'service use'),
+              T('confiance', 'trusted')]
+NOT_ATTACK = set(KIND_ORDER[5:])
 SORTS = [('n', T('tentatives', 'attempts')), ('ports', T('ports', 'ports')), ('last', T('dernier', 'last'))]
 
 
@@ -375,7 +389,7 @@ def rows_sources(st, sort, show_private, flt):
     for ip, s in out:
         (proto, port), _ = s.ports.most_common(1)[0]
         tgt, tst = st.target(proto, port)
-        k, kst = st.kind(s, now)
+        k, kst = st.kind(s, now, ip)
         pname = 'ping' if proto == 'icmp' else f'{port}/{proto}'
         if len(s.ports) > 1:   # several ports: say how many and what they found, rather than one port
             pname = T(f'{len(s.ports)} ports', f'{len(s.ports)} ports')
@@ -416,17 +430,17 @@ def _coverage(st, show_priv=False):
     now = time.time(); c = {k: [0, 0, 0, 0] for k in KIND_ORDER}; unl = []; benign = []
     for ip, s in st.src.items():
         if not show_priv and private(ip): continue
-        k = st.kind(s, now)[0]; hit = st.feed.has(ip); row = c.setdefault(k, [0, 0, 0, 0])
+        k = st.kind(s, now, ip)[0]; hit = st.feed.has(ip); row = c.setdefault(k, [0, 0, 0, 0])
         row[0] += 1; row[2] += s.n
         if hit: row[1] += 1; row[3] += s.n
-        if not hit and k != KIND_ORDER[5]: unl.append((ip, s, k))
-        if hit and k == KIND_ORDER[5]: benign.append((ip, s))
+        if not hit and k not in NOT_ATTACK: unl.append((ip, s, k))
+        if hit and k in NOT_ATTACK: benign.append((ip, s))
     return c, unl, benign
 
 
 def coverage_attacks(st, show_priv):
     c, _, _ = coverage(st, show_priv)
-    return sum(v[1] for k, v in c.items() if k != KIND_ORDER[5]), sum(v[0] for k, v in c.items() if k != KIND_ORDER[5])
+    return sum(v[1] for k, v in c.items() if k not in NOT_ATTACK), sum(v[0] for k, v in c.items() if k not in NOT_ATTACK)
 
 
 def pct(a, b): return f'{100 * a / b:5.1f} %' if b else '    —  '
@@ -450,8 +464,8 @@ def rows_feed(st, show_priv):
         r = c.get(k, [0, 0, 0, 0])
         for i in range(4):
             tot[i] += r[i]
-            if k != KIND_ORDER[5]: att[i] += r[i]
-        o.append([(f'{k:<27}{r[0]:>9}{r[1]:>9}{pct(r[1], r[0]):>9}{r[2]:>10}{r[3]:>9}{pct(r[3], r[2]):>9}', 'dim' if k == KIND_ORDER[5] else '')])
+            if k not in NOT_ATTACK: att[i] += r[i]
+        o.append([(f'{k:<27}{r[0]:>9}{r[1]:>9}{pct(r[1], r[0]):>9}{r[2]:>10}{r[3]:>9}{pct(r[3], r[2]):>9}', 'dim' if k in NOT_ATTACK else '')])
     o.append([(f"{T('attaques (hors usage)', 'attacks (not service use)'):<27.27}{att[0]:>9}{att[1]:>9}{pct(att[1], att[0]):>9}{att[2]:>10}{att[3]:>9}{pct(att[3], att[2]):>9}", 'title')])
     o.append([(f"{T('tout', 'all'):<27}{tot[0]:>9}{tot[1]:>9}{pct(tot[1], tot[0]):>9}{tot[2]:>10}{tot[3]:>9}{pct(tot[3], tot[2]):>9}", 'dim')])
     o.append([])
@@ -538,7 +552,7 @@ def ui(scr):
             tick(sock, st)
             nxt += 1
         if time.time() >= nrefresh:   # listening ports every 10 s; firewalld (costly: firewall-cmd) every 2 min
-            st.listen = listening(); st.local = local_addrs(); nrefresh = time.time() + 10; nfw -= 1
+            st.listen = listening(); st.local = local_addrs(); st.load_trusted(); nrefresh = time.time() + 10; nfw -= 1
             if nfw <= 0: st.fw = fw_open(); nfw = 12
         h, w = scr.getmaxyx(); scr.erase()
         if paused and frozen and frozen[0] == (page, sort, priv, flt): l1, l2 = frozen[1]
@@ -565,7 +579,7 @@ def ui(scr):
             put(4, 0, detail, A['title'])
             put(5, 0, T(f'{s.n} tentatives · {len(s.ports)} ports · vue il y a {fmt_age(now - s.first)}, dernière il y a {fmt_age(now - s.last)}',
                         f'{s.n} attempts · {len(s.ports)} ports · first {fmt_age(now - s.first)} ago, last {fmt_age(now - s.last)} ago'))
-            k, kst = st.kind(s, now); put(6, 0, k, A[kst])
+            k, kst = st.kind(s, now, detail); put(6, 0, k, A[kst])
             for r, ((proto, port), n) in enumerate(s.ports.most_common(max(0, vis - 4))):
                 tgt, tst = st.target(proto, port)
                 put(8 + r, 2, f"{('ping' if proto == 'icmp' else f'{port}/{proto}'):<12}{n:>7}  ")
@@ -690,8 +704,10 @@ def help_lines():
         (T('  inondation        ≥ 100 tentatives/s depuis la source (sur 10 s)', '  flood             ≥ 100 attempts/s from the source (over 10 s)'), ''),
         (T('  balayage          ≥ 10 ports différents', '  port scan         ≥ 10 different ports'), ''),
         (T("  force brute       ≥ 10 tentatives sur un port d'authentification (SSH, RDP, bases, mail…)", '  brute force       ≥ 10 attempts on a login port (SSH, RDP, databases, mail…)'), ''),
-        (T('  usage du service  un seul port, service joignable et ouvert à tous (DNS, web…)', '  service use       one port, service reachable and open to all (DNS, web…)'), ''),
-        (T('  répété / sondage  ≥ 20 tentatives / quelques tentatives', '  repeated / probe  ≥ 20 attempts / a few attempts'), ''), ('', ''),
+        (T('  usage du service  seulement des services joignables, ouverts à tous, hors connexion (DNS, web 80+443…)', '  service use       only reachable services open to all, not login ports (DNS, web 80+443…)'), ''),
+        (T('  répété / sondage  ≥ 20 tentatives / quelques tentatives', '  repeated / probe  ≥ 20 attempts / a few attempts'), ''),
+        (T(f'  confiance         adresse déclarée dans {TRUSTED} (vos machines) : jamais comptée comme attaque',
+           f'  trusted           address listed in {TRUSTED} (your machines): never counted as an attack'), ''), ('', ''),
         (T('Cible', 'Target'), 'title'),
         (T('  service joignable           un programme écoute et le pare-feu laisse passer', '  service reachable           a program listens and the firewall lets it in'), ''),
         (T('  fermé par le pare-feu       un programme écoute mais firewalld bloque', '  closed by firewall          a program listens but firewalld blocks'), ''),

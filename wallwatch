@@ -728,6 +728,48 @@ def ui(scr):
         sel = max(0, sel)
 
 
+def check_lines():
+    # prerequisites: what is there, what is missing, and what a missing one changes
+    import shutil
+    out = []
+
+    def add(ok, name, detail, impact):
+        out.append((('  ✓ ' if ok is True else '  ✗ ' if ok is False else '  · ') + f'{name:<26}' + detail +
+                    ('' if ok is True else '  → ' + impact), 'ok' if ok is True else 'bad' if ok is False else 'dim'))
+    out.append((T('Prérequis', 'Requirements'), 'title'))
+    add(sys.platform.startswith('linux'), 'Linux', sys.platform, T('indispensable', 'required'))
+    add(sys.version_info >= (3, 6), 'Python 3.6+', sys.version.split()[0], T('indispensable', 'required'))
+    add(os.geteuid() == 0, 'root', f'uid {os.geteuid()}', T('indispensable (capture des paquets)', 'required (packet capture)'))
+    try: open_capture().close(); cap, det = True, 'AF_PACKET + BPF'
+    except Exception as e: cap, det = False, str(e)
+    add(cap, T('capture des paquets', 'packet capture'), det, T('indispensable', 'required'))
+    try: import curses; cu = True
+    except ImportError: cu = False
+    add(cu, 'curses (Python)', '', T('pas d\'écran plein : seulement --once', 'no full screen: --once only'))
+    ip = shutil.which('ip') or (os.path.exists('/usr/sbin/ip') and '/usr/sbin/ip') or (os.path.exists('/sbin/ip') and '/sbin/ip')
+    add(bool(ip) and bool(local_addrs()), T('ip (iproute2)', 'ip (iproute2)'), f'{len(local_addrs())} ' + T('adresses locales', 'local addresses'),
+        T('indispensable : sans les adresses de la machine, aucune tentative n\'est comptée', 'required: without the machine addresses no attempt is counted'))
+    add(os.access('/proc/net/tcp', os.R_OK), '/proc/net (tcp, udp)', '', T('ports en écoute inconnus : cible « no service » partout', 'listening ports unknown: target "no service" everywhere'))
+    add(os.access('/proc/net/dev', os.R_OK) and os.access('/proc/net/snmp', os.R_OK), '/proc/net (dev, snmp)', '',
+        T('pas de débit reçu ni de signes d\'inondation SYN dans l\'en-tête', 'no incoming rate nor SYN flood signs in the header'))
+    fwd = sh('systemctl', 'is-active', 'firewalld').strip() == 'active'
+    add(True if fwd else None, 'firewalld', T('actif', 'active') if fwd else T('absent ou arrêté (facultatif)', 'absent or stopped (optional)'),
+        T('pas de « closed by firewall » / « open to some sources » (ufw, nftables et iptables ne sont pas lus)',
+          'no "closed by firewall" / "open to some sources" (ufw, nftables and iptables are not read)'))
+    enc = (locale_enc() or '').upper()
+    add(True if 'UTF' in enc else None, T('terminal UTF-8', 'UTF-8 terminal'), enc or '?', T('graphiques et symboles mal affichés', 'graphs and symbols shown badly'))
+    add(True if os.path.exists(TRUSTED) else None, T('adresses de confiance', 'trusted addresses'), TRUSTED if os.path.exists(TRUSTED) else T('aucune (facultatif)', 'none (optional)'),
+        T('vos propres machines comptées comme attaques', 'your own machines counted as attacks'))
+    return out
+
+
+def locale_enc():
+    try:
+        import locale
+        return locale.getpreferredencoding(False)
+    except Exception: return ''
+
+
 def about_lines():
     return [
         (f'wallwatch {VERSION} (build {BUILD}) — free edition', 'title'), ('', ''),
@@ -760,6 +802,22 @@ def about_lines():
         (T('  wallwatch apporte la même vue sur votre propre serveur, en lecture seule. Il fonctionne seul, sans compte,',
            '  wallwatch brings the same view to your own server, read only. It works on its own, without an account,'), ''),
         (T("  et n'envoie rien à clone-DDOS.", '  and sends nothing to clone-DDOS.'), ''), ('', ''),
+        (T('Utilisation', 'Usage'), 'title'),
+        (T('  wallwatch                 écran plein, en root ; touches : H', '  wallwatch                 full screen, as root; keys: H'), ''),
+        (T('  wallwatch --once 30       observe 30 s puis affiche un résumé', '  wallwatch --once 30       watch 30 s, then print a summary'), ''),
+        (T('  wallwatch --feed FICHIER  charge une liste dès le lancement', '  wallwatch --feed FILE     load a list right at start'), ''),
+        (T('  wallwatch --check         vérifie les prérequis et dit ce qui manque', '  wallwatch --check         check the requirements and say what is missing'), ''),
+        (T('  wallwatch --lang fr       en français (anglais par défaut)', '  wallwatch --lang fr       in French (English by default)'), ''),
+        ('  wallwatch --help | --about | --version | --update', ''), ('', ''),
+        (T('Emplacements', 'Locations'), 'title'),
+        (T(f'  programme                 {os.path.realpath(sys.argv[0])} (un seul fichier)', f'  program                   {os.path.realpath(sys.argv[0])} (one file)'), ''),
+        (T(f'  adresses de confiance     {TRUSTED} (facultatif, à créer)', f'  trusted addresses         {TRUSTED} (optional, to create)'), ''),
+        (T(f'  source de mise à jour     {UPDATE_CONF} (facultatif, pour --update)', f'  update source             {UPDATE_CONF} (optional, for --update)'), ''),
+        (T("  rien d'autre n'est écrit : pas de journal, pas d'historique sur le disque", '  nothing else is written: no log, no history on disk'), ''), ('', ''),
+        (T('Prérequis', 'Requirements'), 'title'),
+        (T('  Linux, Python 3.6+, root, commande ip (iproute2) ; facultatif : firewalld, terminal UTF-8',
+           '  Linux, Python 3.6+, root, ip command (iproute2); optional: firewalld, UTF-8 terminal'), ''),
+        (T('  vérifier ce qui manque et ce que ça change : wallwatch --check', '  check what is missing and what it changes: wallwatch --check'), ''), ('', ''),
         (T('Licence', 'License'), 'title'),
         ('  Apache License 2.0 — © 2026 AIC Ingénierie', ''),
         (T('  « wallwatch » est un nom d\'AIC Ingénierie, non couvert par la licence.', '  "wallwatch" is a name of AIC Ingénierie, not covered by the license.'), ''),
@@ -799,7 +857,7 @@ def help_lines():
         (T('  ouvert à certaines sources  autorisé seulement pour des sources (zones, règles enrichies)', '  open to some sources        allowed only for given sources (zones, rich rules)'), ''),
         (T("  aucun service               rien n'écoute sur ce port (± fermé par le pare-feu)", '  no service                  nothing listens on this port (± closed by firewall)'), ''), ('', ''),
         (T('Ligne de commande', 'Command line'), 'title'),
-        ('  wallwatch [--feed URL|FILE] [--once SEC] [--lang fr|en] [--about] [--help] [--version]', ''),
+        ('  wallwatch [--check] [--feed URL|FILE] [--once SEC] [--lang fr|en] [--about] [--help] [--version]', ''),
         (T(f'  wallwatch --update      remplace ce fichier par la dernière version (source : {UPDATE_CONF})',
            f'  wallwatch --update      replace this file by the latest version (source: {UPDATE_CONF})'), ''),
     ]
@@ -847,6 +905,7 @@ def main():
     if '--update' in args:
         if os.geteuid() != 0: print('run it as root'); sys.exit(1)
         sys.exit(update())
+    if '--check' in args: print('\n'.join(t for t, _ in check_lines())); return
     if '--about' in args: print('\n'.join(t for t, _ in about_lines())); return
     if '--help' in args or '-h' in args: print('\n'.join(t for t, _ in help_lines())); return
     if not sys.platform.startswith('linux'): print('Linux only'); sys.exit(1)

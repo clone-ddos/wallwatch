@@ -184,12 +184,15 @@ def snmp():
 
 # ── a list of addresses, loaded on request (key F or --feed): URL or local file ──
 def feed_default():
+    # the local copy kept by the clone-DDOS client first: no download, and the device key is not used by wallwatch
+    for f in ('/var/lib/cddos-feed-server/list.txt', '/var/lib/cddos-feed/list.txt'):
+        if os.path.exists(f): return f
     for f in ('/etc/cddos-feed-server/feed.conf', '/etc/cddos-feed/feed.conf'):
         try:
             for l in open(f):
                 if l.startswith('FEED_URL=') and l.split('=', 1)[1].strip(): return l.split('=', 1)[1].strip().strip('"\'')
         except OSError: pass
-    return '/var/lib/cddos-feed-server/list.txt' if os.path.exists('/var/lib/cddos-feed-server/list.txt') else ''
+    return ''
 
 
 class Feed:
@@ -252,7 +255,7 @@ class State:
         self.hist = deque(maxlen=10)            # (time, exact total, rx total) for the per-second rates
         self.rate = deque(maxlen=120)           # (exact attempts per second)
         self.listen = listening(); self.fw = fw_open(); self.local = local_addrs(); self.eph = eph_range()
-        self.rxrate = 0; self.atrate = 0; self.feed = Feed()
+        self.rxrate = 0; self.atrate = 0; self.feed = Feed(); self.covcache = None
         self.sn0 = snmp(); self.sn = self.sn0
 
     def add(self, ip, proto, port, now):
@@ -401,6 +404,14 @@ def rows_ports(st, show_private, flt):
 
 
 def coverage(st, show_priv=False):
+    # computed at most once per second (cached): the screen refreshes 10 times a second
+    key = (int(time.time()), show_priv, st.feed.at)
+    if st.covcache and st.covcache[0] == key: return st.covcache[1]
+    r = _coverage(st, show_priv); st.covcache = (key, r)
+    return r
+
+
+def _coverage(st, show_priv=False):
     # per kind: [sources, listed sources, attempts, listed attempts] — public sources only unless V
     now = time.time(); c = {k: [0, 0, 0, 0] for k in KIND_ORDER}; unl = []; benign = []
     for ip, s in st.src.items():

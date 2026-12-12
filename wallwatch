@@ -411,7 +411,9 @@ def ui(scr):
         else: l1, l2 = header(st, priv)
         put(0, 0, l1.ljust(w), curses.A_REVERSE | curses.A_BOLD)
         put(1, 0, l2 + '   ' + spark(st.rate, 30), A['title'])
-        tabs = [T('1 Sources', '1 Sources'), T('2 Ports', '2 Ports')]
+        nsrc = sum(1 for ip in st.src if priv or not private(ip))
+        nprt = sum(1 for k, v in st.port_src.items() if priv or any(not private(x) for x in v))
+        tabs = [f'1 Sources ({nsrc})', f'2 Ports ({nprt})']
         x = 0
         for i, t in enumerate(tabs): put(2, x, f' {t} ', curses.A_REVERSE if i == page else A['dim']); x += len(t) + 3
         info = (T('tri : ', 'sort: ') + SORTS[sort][1] if page == 0 else '') + (T(' · filtre : ', ' · filter: ') + flt if flt else '') + \

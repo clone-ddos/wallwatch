@@ -526,6 +526,9 @@ def _rows_ports(st, show_private, flt):
         try: svc = socket.getservbyport(port, proto) if proto != 'icmp' else 'echo'
         except OSError: svc = ''
         tgt, tst = st.target(proto, port, inside)
+        if not inside and any(private(x) for x in srcs) and st.listens(proto, port, True) and not st.listens(proto, port, False):
+            # sources from both sides: the service answers the tunnels / LAN only, not the Internet
+            tgt, tst = T("joignable de l'intérieur seulement (tunnels, LAN)", 'reachable from inside only (tunnels, LAN)'), 'ok'
         pname = 'ping' if proto == 'icmp' else f'{port}/{proto}'
         dist = T('  ← distribué', '  ← distributed') if len(srcs) >= 20 else ''
         lines.append([(f'{pname:<12}{svc[:14]:<15}{n:>8} {len(srcs):>8}   ', ''), (tgt, tst), (dist, 'bad')])

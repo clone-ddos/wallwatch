@@ -53,6 +53,7 @@ For the port, what happens on this machine:
 | service reachable | something listens and the firewall lets everyone in (shown in yellow when attacked) |
 | open to some sources | something listens, the firewall lets only some sources in (firewalld source zones, rich rules) |
 | closed by firewall | something listens, the firewall does not let it in |
+| reachable from inside only | (private addresses shown with `V`) the service listens on private addresses only: tunnels and LAN reach it, the Internet does not |
 | no service | nothing listens |
 | no service, closed by firewall | nothing listens and the firewall closes it anyway |
 

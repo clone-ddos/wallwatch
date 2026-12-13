@@ -7,7 +7,7 @@ An **attempt** is the first packet of a new conversation coming *into* the machi
 | Protocol | Counted | Not counted |
 |---|---|---|
 | TCP | SYN without ACK (a new connection) | everything after: replies, data, established traffic |
-| UDP | packets to a port below the ephemeral range (`/proc/sys/net/ipv4/ip_local_port_range`), i.e. to a service port | replies to the machine's own requests (DNS answers, NTP…) |
+| UDP | packets to a port below the ephemeral range (`/proc/sys/net/ipv4/ip_local_port_range`), i.e. to a service port | replies to the machine's own requests: anything to an ephemeral port, and packets from a server port (DNS 53, NTP 123, QUIC 443, STUN 3478, mDNS 5353, SSDP 1900) to a port ≥ 1024 — resolvers such as unbound pick source ports below the ephemeral range too |
 | ICMP / ICMPv6 | echo request (ping) | other ICMP |
 
 Only packets addressed to one of the machine's own addresses count; outgoing packets and packets just passing

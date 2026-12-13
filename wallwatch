@@ -58,6 +58,12 @@ def sh(*cmd, timeout=10):
 # ── kernel filter: keep only new incoming attempts ───────────────────────────
 # Runs in the kernel on each packet (SOCK_DGRAM: offsets start at the IP header). Keeps: IPv4/IPv6 TCP with SYN and
 # without ACK (non-fragment), UDP, ICMP / ICMPv6. Drops everything this machine sends (PACKET_OUTGOING).
+# UDP answers: a packet FROM one of these server ports TO a port >= 1024 is the answer to a request this machine made
+# (a resolver such as unbound picks its source ports anywhere in 1024-65535, below the ephemeral range too).
+# DNS, NTP, QUIC/HTTP3, STUN, mDNS, SSDP. A scanner spoofing source port 53 towards a high port is missed: accepted.
+REPLY_PORTS = (53, 123, 443, 3478, 5353, 1900)
+
+
 def bpf_program(eph):
     LD_W, LD_H, LD_B, LDX_MSH, LD_IND_B, LD_IND_H = 0x20, 0x28, 0x30, 0xb1, 0x50, 0x48
     AND, JEQ, JSET, RET, JGE, JGT = 0x54, 0x15, 0x45, 0x06, 0x35, 0x25
@@ -67,13 +73,17 @@ def bpf_program(eph):
         ('', JEQ, 'v4', None, 0x40), ('', JEQ, 'v6', None, 0x60), ('', RET, None, None, 0),
         ('v4', LD_B, None, None, 9), ('', JEQ, 't4', None, 6), ('', JEQ, 'u4', None, 17), ('', JEQ, 'i4', None, 1),
         ('', RET, None, None, 0),
-        ('u4', LDX_MSH, None, None, 0), ('', LD_IND_H, None, None, 2), ('', JGE, 'eph', None, eph[0]), ('', RET, None, None, 128),
+        ('u4', LDX_MSH, None, None, 0), ('', LD_IND_H, None, None, 0)] + [('', JEQ, 'r4', None, p) for p in REPLY_PORTS] + [
+        ('', LD_IND_H, None, None, 2), ('', JGE, 'eph', None, eph[0]), ('', RET, None, None, 128),
+        ('r4', LD_IND_H, None, None, 2), ('', JGE, 'drop', 'acc', 1024),     # from a server port to a high port: an answer
         ('i4', LDX_MSH, None, None, 0), ('', LD_IND_B, None, None, 0), ('', JEQ, 'acc', None, 8), ('', RET, None, None, 0),
         ('t4', LD_H, None, None, 6), ('', JSET, 'drop', None, 0x1fff), ('', LDX_MSH, None, None, 0),
         ('', LD_IND_B, None, None, 13), ('', AND, None, None, 0x12), ('', JEQ, 'acc', None, 0x02), ('', RET, None, None, 0),
         ('v6', LD_B, None, None, 6), ('', JEQ, 't6', None, 6), ('', JEQ, 'u6', None, 17), ('', JEQ, 'i6', None, 58),
         ('', RET, None, None, 0),
-        ('u6', LD_H, None, None, 42), ('', JGE, 'eph', None, eph[0]), ('', RET, None, None, 128),
+        ('u6', LD_H, None, None, 40)] + [('', JEQ, 'r6', None, p) for p in REPLY_PORTS] + [
+        ('', LD_H, None, None, 42), ('', JGE, 'eph', None, eph[0]), ('', RET, None, None, 128),
+        ('r6', LD_H, None, None, 42), ('', JGE, 'drop', 'acc', 1024),
         ('i6', LD_B, None, None, 40), ('', JEQ, 'acc', None, 128), ('', RET, None, None, 0),
         ('t6', LD_B, None, None, 53), ('', AND, None, None, 0x12), ('', JEQ, 'acc', None, 0x02), ('', RET, None, None, 0),
         ('eph', JGT, 'acc', 'drop', eph[1]),      # A >= first ephemeral port: an answer unless above the range

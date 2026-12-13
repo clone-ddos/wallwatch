@@ -109,7 +109,7 @@ Keys in full screen:
 | `1` `2` `3` `4`, `Tab`, `←` `→` | pages: Sources, Ports, List, Graph |
 | `↑` `↓`, `Enter` | select a line, open its detail |
 | `S` / `/` | change the sort / filter the lines |
-| `V` | show or hide private addresses |
+| `V` | switch between the Internet view and the LAN view (only connections from the local network: private addresses, tunnels, VPN) |
 | `P` or `Space` | pause the screen (counting goes on) |
 | `F` | reload the address list |
 | `H`, `?`, `F1` / `A` | help / about |

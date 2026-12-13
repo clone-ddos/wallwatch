@@ -27,6 +27,17 @@ receives the packets it counts.
 - SYN cookies sent and listen queue drops are shown when the kernel reports them: they are the signs of a SYN flood
   on the server itself.
 
+## Two views: Internet and LAN
+
+The screen shows one of two exclusive views, switched with `V`:
+
+- **Internet** (default): connections from public addresses — the attacks the firewall faces.
+- **LAN**: only connections from private addresses — the local network, tunnels and VPNs — that reach this server.
+  Useful to spot a machine of the internal network scanning or probing the server.
+
+A service listening only on a private address is "service reachable" in the LAN view and "no service" in the Internet
+view. Address lists concern Internet sources only: the list rate and the List page are for the Internet view.
+
 ## Kinds of source
 
 Decided in this order, for each source (counts corrected by the sampling factor):
@@ -53,7 +64,6 @@ For the port, what happens on this machine:
 | service reachable | something listens and the firewall lets everyone in (shown in yellow when attacked) |
 | open to some sources | something listens, the firewall lets only some sources in (firewalld source zones, rich rules) |
 | closed by firewall | something listens, the firewall does not let it in |
-| reachable from inside only | (private addresses shown with `V`) the service listens on private addresses only: tunnels and LAN reach it, the Internet does not |
 | no service | nothing listens |
 | no service, closed by firewall | nothing listens and the firewall closes it anyway |
 

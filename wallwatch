@@ -390,6 +390,11 @@ def parse(pkt, proto_l3, st):
     return None
 
 
+def in_view(ip, lan):
+    # two exclusive views: Internet (public sources) or LAN (private sources: local network, tunnels, VPN) — key V
+    return private(ip) == bool(lan)
+
+
 def private(ip):
     try: return not ipaddress.ip_address(ip).is_global
     except ValueError: return True
@@ -483,7 +488,7 @@ SORTS = [('n', T('tentatives', 'attempts')), ('ports', T('ports', 'ports')), ('l
 def rows_sources(st, sort, show_private, flt):
     now = time.time(); out = []
     for ip, s in st.src.items():
-        if not show_private and private(ip): continue
+        if not in_view(ip, show_private): continue
         if flt and flt not in ip and not any(flt == str(p) for _, p in s.ports): continue
         out.append((ip, s))
     key = {'n': lambda x: -x[1].n, 'ports': lambda x: (-len(x[1].ports), -x[1].n), 'last': lambda x: -x[1].last}[sort]
@@ -516,19 +521,16 @@ def _rows_ports(st, show_private, flt):
     rows = []
     for (proto, port), srcs in st.port_src.items():
         if flt and flt != str(port): continue
-        if not show_private: srcs = {x for x in srcs if not private(x)}
+        srcs = {x for x in srcs if in_view(x, show_private)}
         n = sum(st.src[x].ports[(proto, port)] for x in srcs if x in st.src)
         if n: rows.append((n, proto, port, srcs))
     rows.sort(key=lambda r: -r[0])
     lines = []
     for n, proto, port, srcs in rows:
-        inside = bool(srcs) and all(private(x) for x in srcs)
+        inside = bool(show_private)
         try: svc = socket.getservbyport(port, proto) if proto != 'icmp' else 'echo'
         except OSError: svc = ''
         tgt, tst = st.target(proto, port, inside)
-        if not inside and any(private(x) for x in srcs) and st.listens(proto, port, True) and not st.listens(proto, port, False):
-            # sources from both sides: the service answers the tunnels / LAN only, not the Internet
-            tgt, tst = T("joignable de l'intérieur seulement (tunnels, LAN)", 'reachable from inside only (tunnels, LAN)'), 'ok'
         pname = 'ping' if proto == 'icmp' else f'{port}/{proto}'
         dist = T('  ← distribué', '  ← distributed') if len(srcs) >= 20 else ''
         lines.append([(f'{pname:<12}{svc[:14]:<15}{n:>8} {len(srcs):>8}   ', ''), (tgt, tst), (dist, 'bad')])
@@ -547,7 +549,7 @@ def _coverage(st, show_priv=False):
     # per kind: [sources, listed sources, attempts, listed attempts] — public sources only unless V
     now = time.time(); c = {k: [0, 0, 0, 0] for k in KIND_ORDER}; unl = []; benign = []
     for ip, s in st.src.items():
-        if not show_priv and private(ip): continue
+        if not in_view(ip, show_priv): continue
         k = st.kind(s, now, ip)[0]; hit = st.feed.has(ip); row = c.setdefault(k, [0, 0, 0, 0])
         row[0] += 1; row[2] += s.n
         if hit: row[1] += 1; row[3] += s.n
@@ -566,6 +568,9 @@ def pct(a, b): return f'{100 * a / b:5.1f} %' if b else '    —  '
 
 def rows_feed(st, show_priv):
     f = st.feed; o = []
+    if show_priv:
+        return [[(T("Vue LAN : une liste d'adresses abusives ne concerne que les sources d'Internet. V pour revenir à la vue Internet.",
+                    'LAN view: an abusive-address list only concerns sources from the Internet. V to go back to the Internet view.'), 'dim')]]
     if f.err: o.append([(T('erreur : ', 'error: ') + f.err, 'bad')]); o.append([])
     if not f.n:
         if f.note: o.append([(f.note, 'warn')]); o.append([])
@@ -612,7 +617,7 @@ def rows_graph(st, width, height):
     return o
 
 
-def header(st, show_priv=True):
+def header(st, show_priv=False):
     up = time.time() - st.t0
     per_s = st.atrate
     syncook = st.sn.get('TcpExt.SyncookiesSent', 0) - st.sn0.get('TcpExt.SyncookiesSent', 0)
@@ -620,13 +625,17 @@ def header(st, show_priv=True):
     f = st.factor()
     l1 = (f"wallwatch {VERSION} ({BUILD}) — {socket.gethostname()} — " + T('depuis ', 'for ') + fmt_dur(up) +
           T(f" — reçu {st.rxrate:,.0f} paq/s — tentatives {per_s:,.0f}/s", f" — in {st.rxrate:,.0f} pkt/s — attempts {per_s:,.0f}/s").replace(',', ' '))
-    npriv = sum(1 for ip in st.src if private(ip))
-    l2 = (T(f"total {st.seen * f:,.0f} tentatives · {len(st.src):,} sources", f"total {st.seen * f:,.0f} attempts · {len(st.src):,} sources").replace(',', ' ') +
-          (T(f" (dont {st.seen_priv * f:,.0f} tentatives de {npriv} adresses privées : V pour les voir)",
-             f" (of which {st.seen_priv * f:,.0f} attempts from {npriv} private addresses: V to see them)").replace(',', ' ') if npriv and not show_priv else '') +
+    npriv = sum(1 for ip in st.src if private(ip)); npub = len(st.src) - npriv
+    if show_priv:
+        head = (T(f"VUE LAN : {st.seen_priv * f:,.0f} tentatives · {npriv:,} sources du réseau local (V : retour Internet)",
+                  f"LAN VIEW: {st.seen_priv * f:,.0f} attempts · {npriv:,} sources from the local network (V: back to Internet)").replace(',', ' '))
+    else:
+        head = (T(f"Internet : {(st.seen - st.seen_priv) * f:,.0f} tentatives · {npub:,} sources", f"Internet: {(st.seen - st.seen_priv) * f:,.0f} attempts · {npub:,} sources").replace(',', ' ') +
+                (T(f" (+ LAN : {npriv} sources, touche V)", f" (+ LAN: {npriv} sources, key V)") if npriv else ''))
+    l2 = (head +
           (T(f" · détail : 1 paquet sur {f:.0f}", f" · detail: 1 packet in {f:.0f}") if f > 1.05 else '') +
           (T(f" · attaquants déjà dans la liste : {coverage_attacks(st, show_priv)[0]} sur {coverage_attacks(st, show_priv)[1]} ({pct(*coverage_attacks(st, show_priv)).strip()})",
-             f" · attackers already in the list: {coverage_attacks(st, show_priv)[0]} of {coverage_attacks(st, show_priv)[1]} ({pct(*coverage_attacks(st, show_priv)).strip()})") if st.feed.n else
+             f" · attackers already in the list: {coverage_attacks(st, show_priv)[0]} of {coverage_attacks(st, show_priv)[1]} ({pct(*coverage_attacks(st, show_priv)).strip()})") if st.feed.n and not show_priv else '' if show_priv else
            (T(' · liste : erreur (page 3)', ' · list: error (page 3)') if st.feed.err else T(' · aucune liste (F)', ' · no list (F)'))) +
           (T(f" · SYN cookies {syncook}", f" · SYN cookies {syncook}") if syncook else '') +
           (T(f" · connexions perdues {ldrop}", f" · dropped connections {ldrop}") if ldrop else ''))
@@ -735,10 +744,10 @@ def ui(scr, holder=None):
         else: l1, l2 = header(st, priv)
         put(0, 0, l1.ljust(w), curses.A_REVERSE | curses.A_BOLD)
         put(1, 0, l2 + '   ' + spark(st.rate, 30), A['title'])
-        nsrc = sum(1 for ip in st.src if priv or not private(ip))
-        nprt = sum(1 for k, v in st.port_src.items() if priv or any(not private(x) for x in v))
+        nsrc = sum(1 for ip in st.src if in_view(ip, priv))
+        nprt = sum(1 for k, v in st.port_src.items() if any(in_view(x, priv) for x in v))
         tabs = [f'1 Sources ({nsrc})', f'2 Ports ({nprt})',
-                T('3 Liste', '3 List') + (f' ({pct(*coverage_attacks(st, priv)).strip()})' if st.feed.n else ''), T('4 Graphique', '4 Graph')]
+                T('3 Liste', '3 List') + (f' ({pct(*coverage_attacks(st, False)).strip()})' if st.feed.n else ''), T('4 Graphique', '4 Graph')]
         x = 0
         for i, t in enumerate(tabs): put(2, x, f' {t} ', curses.A_REVERSE if i == page else A['dim']); x += len(t) + 3
         info = (T('tri : ', 'sort: ') + SORTS[sort][1] if page == 0 else '') + (T(' · filtre : ', ' · filter: ') + flt if flt else '') + \
@@ -764,7 +773,7 @@ def ui(scr, holder=None):
         else:
             if page == 0:
                 put(3, 0, f"{T('Source', 'Source'):<40} {T('Tent.', 'Hits'):>7} {'Ports':>5}  {T('Dernier', 'Last'):>6}  {(T('Liste', 'List') + '    ') if st.feed.n else ''}{T('Type', 'Kind'):<17} {'Port':<10} {T('Cible', 'Target')}".ljust(w), A['b'])
-                ips = [ip for ip, s in sorted(((ip, s) for ip, s in st.src.items() if (priv or not private(ip))
+                ips = [ip for ip, s in sorted(((ip, s) for ip, s in st.src.items() if in_view(ip, priv)
                        and (not flt or flt in ip or any(flt == str(p) for _, p in s.ports))),
                        key={'n': lambda x: -x[1].n, 'ports': lambda x: (-len(x[1].ports), -x[1].n), 'last': lambda x: -x[1].last}[SORTS[sort][0]])]
                 body = rows_sources(st, SORTS[sort][0], priv, flt)
@@ -786,12 +795,14 @@ def ui(scr, holder=None):
                 for t, stl in line:
                     put(4 + r, x, t, A.get(stl, 0) | (curses.A_REVERSE if page == 0 and top + r == sel else 0)); x += len(t)
             if not body:
-                hidden = 0 if priv else sum(1 for ip in st.src if private(ip))
-                put(5, 2, T(f'{hidden} source(s) d\'adresses privées (réseau local, tunnels) masquées : appuyez sur V pour les afficher',
-                            f'{hidden} source(s) with private addresses (local network, tunnels) hidden: press V to show them') if hidden else
+                hidden = sum(1 for ip in st.src if not in_view(ip, priv))
+                put(5, 2, (T(f'aucune source du réseau local ; {hidden} source(s) d\'Internet : V pour y revenir',
+                             f'no source from the local network; {hidden} source(s) from the Internet: V to go back') if priv else
+                           T(f'aucune source d\'Internet ; {hidden} source(s) du réseau local (LAN, tunnels) : V pour les voir',
+                             f'no source from the Internet; {hidden} source(s) from the local network (LAN, tunnels): V to see them')) if hidden else
                     T('rien pour l\'instant : les tentatives apparaissent dès qu\'elles arrivent', 'nothing yet: attempts show as soon as they arrive'), A['warn' if hidden else 'dim'])
-            put(h - 1, 0, T(' 1-4 page · ↑↓ choisir · Entrée détail · T tri · / filtre · V privées · P pause · F liste · H aide · A à propos · Q quitter',
-                            ' 1-4 page · ↑↓ select · Enter detail · S sort · / filter · V private · P pause · F list · H help · A about · Q quit').ljust(w), curses.A_REVERSE)
+            put(h - 1, 0, T(' 1-4 page · ↑↓ choisir · Entrée détail · T tri · / filtre · V Internet/LAN · P pause · F liste · H aide · A à propos · Q quitter',
+                            ' 1-4 page · ↑↓ select · Enter detail · S sort · / filter · V Internet/LAN · P pause · F list · H help · A about · Q quit').ljust(w), curses.A_REVERSE)
         scr.refresh()
         k = scr.getch()
         if k == -1: continue
@@ -953,7 +964,8 @@ def help_lines():
         (T('  Entrée        détail de la source choisie (ports touchés)', '  Enter         detail of the selected source (ports hit)'), ''),
         (T('  T             tri : tentatives, ports, dernier vu', '  S             sort: attempts, ports, last seen'), ''),
         (T('  /             filtre : une adresse (ou un début) ou un port', '  /             filter: an address (or its start) or a port'), ''),
-        (T('  V             afficher aussi les adresses privées (réseau local, tunnels)', '  V             also show private addresses (local network, tunnels)'), ''),
+        (T('  V             vue Internet ⇄ vue LAN : seulement les connexions du réseau local (adresses privées, tunnels, VPN)',
+           '  V             Internet view ⇄ LAN view: only the connections from the local network (private addresses, tunnels, VPN)'), ''),
         (T("  P / Espace    pause : fige l'écran, la capture continue", '  P / Space     pause: freezes the screen, capture goes on'), ''),
         (T('  H / ?         cette aide       A   à propos       Q   quitter', '  H / ?         this help        A   about          Q   quit'), ''), ('', ''),
         (T('En-tête', 'Header'), 'title'),

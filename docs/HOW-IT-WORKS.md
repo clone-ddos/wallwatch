@@ -10,6 +10,9 @@ An **attempt** is the first packet of a new conversation coming *into* the machi
 | UDP | packets to a port below the ephemeral range (`/proc/sys/net/ipv4/ip_local_port_range`), i.e. to a service port | replies to the machine's own requests: anything to an ephemeral port, and packets from a server port (DNS 53, NTP 123, QUIC 443, STUN 3478, mDNS 5353, SSDP 1900) to a port ≥ 1024 — resolvers such as unbound pick source ports below the ephemeral range too |
 | ICMP / ICMPv6 | echo request (ping) | other ICMP |
 
+On a NAT router, the answers to the LAN's UDP requests arrive addressed to the router, on any port: they are
+recognised from the kernel's connection tracking (`/proc/net/nf_conntrack`) and not counted.
+
 Only packets addressed to one of the machine's own addresses count; outgoing packets and packets just passing
 through (router, bridge) are ignored. Sources that are the machine itself are ignored.
 
@@ -75,7 +78,7 @@ service bound only to private addresses (tunnel, LAN) or to loopback is "no serv
 ## Address list
 
 - At start wallwatch loads the **current list of the machine** (the local copy kept by a clone-DDOS client, when
-  there is one), or the list given with `--feed` (a file, or a URL for third-party lists). `F` reloads it.
+  there is one, or the `cddos_feed` ipset set loaded by a router client), or the list given with `--feed` (a file, or a URL for third-party lists). `F` reloads it.
 - A list is plain text: one address or network (`1.2.3.4`, `1.2.3.0/24`, IPv6) per line, `#` and `;` comments.
 - Single addresses are kept in a set, networks are merged and searched by bisection: a lookup costs microseconds,
   even with hundreds of thousands of entries.

@@ -17,7 +17,7 @@
 #  wallwatch --once 30       watch 30 s, print the summary, quit
 #  wallwatch --lang fr|en    language (default: English)
 # =============================================================================
-import bisect, ctypes, ipaddress, os, re, select, socket, struct, subprocess, sys, time, urllib.request
+import bisect, ctypes, ipaddress, os, re, select, shutil, socket, struct, subprocess, sys, time, urllib.request
 from collections import Counter, deque
 
 VERSION = '0.1.0'
@@ -234,11 +234,8 @@ def feed_default():
     # the local copy kept by the clone-DDOS client first: no download, and the device key is not used by wallwatch
     for f in ('/var/lib/cddos-feed-server/list.txt', '/var/lib/cddos-feed/list.txt'):
         if os.path.exists(f): return f
-    for f in ('/etc/cddos-feed-server/feed.conf', '/etc/cddos-feed/feed.conf'):
-        try:
-            for l in open(f):
-                if l.startswith('FEED_URL=') and l.split('=', 1)[1].strip(): return l.split('=', 1)[1].strip().strip('"\'')
-        except OSError: pass
+    # a clone-DDOS router client keeps its list only in the kernel (ipset): read it there, never download it
+    if shutil.which('ipset') and sh('ipset', 'list', '-n').split().count('cddos_feed'): return 'ipset:cddos_feed'
     return ''
 
 
@@ -267,6 +264,11 @@ class Feed:
                 self.last_get = time.time()
                 req = urllib.request.Request(where, headers={'User-Agent': 'wallwatch/' + VERSION})
                 with urllib.request.urlopen(req, timeout=30) as r: txt = r.read().decode('utf-8', 'replace')
+            elif where.startswith('ipset:'):
+                # the set loaded in the kernel by a clone-DDOS router client: "add <set> <address>" lines
+                out = sh('ipset', 'save', where[6:])
+                if not out.strip(): raise OSError(T('ensemble ipset introuvable', 'ipset set not found'))
+                txt = '\n'.join(l.split()[2] for l in out.splitlines() if l.startswith('add ') and len(l.split()) > 2)
             else:
                 txt = open(where, errors='replace').read()
         except Exception as e:
@@ -315,7 +317,7 @@ class State:
         self.seen = 0; self.seen_priv = 0; self.read = 0; self.exact = 0; self.dropped = 0
         self.hist = deque(maxlen=10)            # (time, exact total, rx total) for the per-second rates
         self.rate = deque(maxlen=120)           # (exact attempts per second)
-        self.listen = listening(); self.fw = fw_open(); self.local = local_addrs(); self.eph = eph_range(); self.peers = wg_peers()
+        self.listen = listening(); self.fw = fw_open(); self.local = local_addrs(); self.eph = eph_range(); self.peers = wg_peers(); self.ct = Conntrack()
         self.rxrate = 0; self.atrate = 0; self.feed = Feed(); self.covcache = None; self.peak = (0, 0)
         self.eff = deque(maxlen=24 * 60); self.eff_next = (int(time.time()) // EFF_STEP + 1) * EFF_STEP
         self.trusted = Feed(); self.trusted_mt = None; self.load_trusted()
@@ -377,6 +379,43 @@ class State:
         return max(1.0, self.exact / self.read) if self.read else 1.0
 
 
+class Conntrack:
+    # UDP answers recognised from the kernel's connection tracking (/proc/net/nf_conntrack): on a NAT router the
+    # answers to the LAN's requests arrive addressed to the router, on any port. A packet that matches the "reply"
+    # side of a tracked flow started from here or from the LAN is an answer, not an attempt.
+    PATH = '/proc/net/nf_conntrack'
+
+    def __init__(self):
+        self.ok = os.access(self.PATH, os.R_OK); self.replies = set(); self.at = 0
+
+    def load(self, local):
+        out = set()
+        try:
+            with open(self.PATH) as f:
+                for l in f:
+                    if ' udp ' not in l: continue
+                    src = [x[4:] for x in l.split() if x.startswith('src=')]
+                    sp = [x[6:] for x in l.split() if x.startswith('sport=')]
+                    dp = [x[6:] for x in l.split() if x.startswith('dport=')]
+                    if len(src) < 2 or len(sp) < 2 or len(dp) < 2: continue
+                    r = src[1]
+                    if ':' in r:
+                        try: r = str(ipaddress.ip_address(r))
+                        except ValueError: continue
+                    if r in local: continue          # flow started from outside: its packets are attempts
+                    out.add((r, int(sp[1]), int(dp[1])))
+        except OSError: self.ok = False
+        self.replies = out; self.at = time.time()
+
+    def answer(self, src, sport, dport, local):
+        if not self.ok: return False
+        if (src, sport, dport) in self.replies: return True
+        if time.time() - self.at > 0.2:            # a new flow may be younger than the last reading
+            self.load(local)
+            return (src, sport, dport) in self.replies
+        return False
+
+
 def parse(pkt, proto_l3, st):
     # returns (source ip, proto, destination port) or None
     try:
@@ -392,8 +431,9 @@ def parse(pkt, proto_l3, st):
     if src in st.local: return None                         # this machine talking to itself
     if p == 6: return (src, 'tcp', struct.unpack('!H', l4[2:4])[0])
     if p == 17:
-        port = struct.unpack('!H', l4[2:4])[0]
+        sport, port = struct.unpack('!HH', l4[0:4])
         if st.eph[0] <= port <= st.eph[1]: return None      # answers to this machine's own requests
+        if st.ct.answer(src, sport, port, st.local): return None   # answer to a tracked flow (NAT router, resolver)
         return (src, 'udp', port)
     if p in (1, 58):
         if l4[0] in (8, 128): return (src, 'icmp', 0)        # echo request only

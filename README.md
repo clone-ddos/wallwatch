@@ -86,7 +86,8 @@ wallwatch --check
 wallwatch
 ```
 
-To update later: `wallwatch --update` (source in `/etc/wallwatch/update.conf`), or copy the file again.
+To update later: `wallwatch --update URL --user NAME` (password asked), or put `URL=` and `USER=` (or `TOKEN=`) in
+`/etc/wallwatch/update.conf` and run `wallwatch --update`; or copy the file again.
 The header shows a build fingerprint (start of the file's SHA-256): two copies show the same one only if they are
 identical, so you always know which version runs.
 

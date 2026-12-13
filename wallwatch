@@ -1038,8 +1038,8 @@ def help_lines():
         (T("  aucun service               rien n'écoute sur ce port (± fermé par le pare-feu)", '  no service                  nothing listens on this port (± closed by firewall)'), ''), ('', ''),
         (T('Ligne de commande', 'Command line'), 'title'),
         ('  wallwatch [--check] [--feed URL|FILE | --no-feed] [--once SEC] [--lang fr|en] [--about] [--help] [--version]', ''),
-        (T(f'  wallwatch --update      remplace ce fichier par la dernière version (source : {UPDATE_CONF})',
-           f'  wallwatch --update      replace this file by the latest version (source: {UPDATE_CONF})'), ''),
+        (T(f'  wallwatch --update [URL] [--user NOM]   remplace ce fichier par la dernière version (sinon source : {UPDATE_CONF})',
+           f'  wallwatch --update [URL] [--user NAME]  replace this file by the latest version (else source: {UPDATE_CONF})'), ''),
     ]
 
 
@@ -1047,9 +1047,10 @@ UPDATE_CONF = '/etc/wallwatch/update.conf'
 
 
 def update():
-    # Replace this file by the latest version. Where from: UPDATE_CONF (URL=..., optional TOKEN=... for a private
-    # repository: sent as "Authorization: token ..."). Nothing is replaced unless the download is a valid wallwatch.
-    import hashlib, tempfile
+    # Replace this file by the latest version. Where from: the URL given after --update, else UPDATE_CONF (URL=...).
+    # Private repository: TOKEN=... (sent as "Authorization: token ...") or USER=... / --user NAME (password asked,
+    # never stored). Nothing is replaced unless the download is a valid wallwatch.
+    import base64, getpass, hashlib, tempfile
     me = os.path.abspath(sys.argv[0])
     if os.path.islink(sys.argv[0]) or os.path.isdir(os.path.join(os.path.dirname(os.path.realpath(me)), '.git')):
         print('this wallwatch is a working copy (link or git checkout): update it with git, not --update'); return 1
@@ -1058,10 +1059,17 @@ def update():
         for l in open(UPDATE_CONF):
             if '=' in l and not l.lstrip().startswith('#'): k, v = l.split('=', 1); c[k.strip()] = v.strip()
     except OSError: pass
+    i = args.index('--update')
+    if i + 1 < len(args) and re.match(r'^https?://', args[i + 1]): c['URL'] = args[i + 1]
+    if '--user' in args and args.index('--user') + 1 < len(args): c['USER'] = args[args.index('--user') + 1]
     if not c.get('URL'):
-        print(f'no update source: create {UPDATE_CONF} (chmod 600) with\n  URL=<address of the wallwatch file>\n  TOKEN=<read token, only for a private repository>'); return 1
+        print(f'no update source: give it, wallwatch --update URL [--user NAME], or create {UPDATE_CONF} (chmod 600) with\n'
+              '  URL=<address of the wallwatch file>\n  USER=<login, password asked each time>  or  TOKEN=<read token>   (private repository only)'); return 1
     req = urllib.request.Request(c['URL'], headers={'User-Agent': 'wallwatch/' + VERSION})
     if c.get('TOKEN'): req.add_header('Authorization', 'token ' + c['TOKEN'])
+    elif c.get('USER'):
+        pw = getpass.getpass(f"password for {c['USER']}: ")
+        req.add_header('Authorization', 'Basic ' + base64.b64encode(f"{c['USER']}:{pw}".encode()).decode())
     try:
         with urllib.request.urlopen(req, timeout=30) as r: new = r.read()
     except Exception as e:
@@ -1071,13 +1079,14 @@ def update():
         if not txt.startswith('#!/usr/bin/env python3') or 'def bpf_program' not in txt: raise ValueError('not a wallwatch file')
     except (UnicodeDecodeError, SyntaxError, ValueError) as e:
         print(f'downloaded file rejected ({e}): nothing changed'); return 1
-    if hashlib.sha256(new).digest() == hashlib.sha256(open(me, 'rb').read()).digest():
-        print(f'already up to date ({VERSION})'); return 0
+    nb = hashlib.sha256(new).hexdigest()[:7]
+    if nb == BUILD:
+        print(f'already up to date ({VERSION}, build {BUILD})'); return 0
     m = re.search(r"^VERSION = '([^']+)'", txt, re.M)
     fd, tmp = tempfile.mkstemp(dir=os.path.dirname(me), prefix='.wallwatch-')
     with os.fdopen(fd, 'wb') as f: f.write(new)
     os.chmod(tmp, 0o755); os.replace(tmp, me)
-    print(f"updated: {VERSION} -> {m.group(1) if m else '?'} ({me})"); return 0
+    print(f"updated: {VERSION} build {BUILD} -> {m.group(1) if m else '?'} build {nb} ({me})"); return 0
 
 
 def main():

@@ -39,7 +39,7 @@ The screen shows one of two exclusive views, switched with `V`:
   Useful to spot a machine of the internal network scanning or probing the server.
 
 A service listening only on a private address is "service reachable" in the LAN view and "no service" in the Internet
-view. Address lists concern Internet sources only: the list rate and the Hostile IP page are for the Internet view.
+view. Address lists concern Internet sources only: the list rate and the Malicious IP page are for the Internet view.
 
 ## Kinds of source
 

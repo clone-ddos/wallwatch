@@ -107,7 +107,7 @@ Keys in full screen:
 
 | Key | Action |
 |---|---|
-| `1` `2` `3` `4`, `Tab`, `←` `→` | pages: Sources, Ports, Hostile IP, Graph |
+| `1` `2` `3` `4`, `Tab`, `←` `→` | pages: Sources, Ports, Malicious IP, Graph |
 | `↑` `↓`, `Enter` | select a line, open its detail |
 | `S` / `/` | change the sort / filter the lines |
 | `V` | switch between the Internet view and the LAN view (only connections from the local network: private addresses, tunnels, VPN) |
@@ -131,13 +131,13 @@ closed by firewall, open to some sources, no service). A port hit by many source
 
 ![Ports page](docs/screenshots/ports.png)
 
-**3 — Hostile IP.** When an address list is loaded: how many sources of each kind are in it, the overall rate for
+**3 — Malicious IP.** When an address list is loaded: how many sources of each kind are in it, the overall rate for
 attacking sources, the attacks *not* in the list (what the list misses) and the known sources that only used a
 service (to check).
 
-![Hostile IP page](docs/screenshots/list.png)
+![Malicious IP page](docs/screenshots/list.png)
 
-**4 — Graph.** Attacking sources per minute: green = known hostile IP, yellow = unknown. It shows whether the list
+**4 — Graph.** Attacking sources per minute: green = known malicious IP, yellow = unknown. It shows whether the list
 keeps up over time.
 
 ![Graph page](docs/screenshots/graph.png)

@@ -869,7 +869,14 @@ def ui(scr, holder=None):
         if k > 255:   # numeric keypad in "application" mode: curses names its keys instead of giving digits
             try: k = ord(KEYPAD.get(curses.keyname(k).decode(), '')) if KEYPAD.get(curses.keyname(k).decode()) else k
             except (ValueError, TypeError): pass
-        if k in (ord('q'), ord('Q')): return st
+        if k in (ord('q'), ord('Q')):   # confirm: quitting ends the capture and its counts cannot be recovered
+            put(h - 1, 0, T(' Quitter wallwatch ? Les compteurs seront perdus.  O / Q = oui · autre touche = non',
+                            ' Quit wallwatch? The counts will be lost.  Y / Q = yes · any other key = no').ljust(w), A['bad'] | curses.A_REVERSE)
+            scr.refresh(); scr.timeout(-1)
+            try: c = scr.getch()
+            finally: scr.timeout(100)
+            if c in (ord('q'), ord('Q'), ord('y'), ord('Y'), ord('o'), ord('O')): return st
+            continue
         if about:
             if k == curses.KEY_DOWN: otop += 1
             elif k == curses.KEY_UP: otop = max(0, otop - 1)
@@ -1033,7 +1040,7 @@ def help_lines():
         (T('  V             vue Internet ⇄ vue LAN : seulement les connexions du réseau local (adresses privées, tunnels, VPN)',
            '  V             Internet view ⇄ LAN view: only the connections from the local network (private addresses, tunnels, VPN)'), ''),
         (T("  P / Espace    pause : fige l'écran, la capture continue", '  P / Space     pause: freezes the screen, capture goes on'), ''),
-        (T('  H / ?         cette aide       A   à propos       Q   quitter', '  H / ?         this help        A   about          Q   quit'), ''), ('', ''),
+        (T('  H / ?         cette aide       A   à propos       Q   quitter (confirmer : O ou Q)', '  H / ?         this help        A   about          Q   quit (confirm: Y or Q)'), ''), ('', ''),
         (T('En-tête', 'Header'), 'title'),
         (T('  reçu        paquets entrants par seconde, toutes interfaces (noyau)', '  in          incoming packets per second, every interface (kernel)'), ''),
         (T('  tentatives  nouvelles tentatives par seconde ; graphique : 30 dernières secondes', '  attempts    new attempts per second; graph: last 30 seconds'), ''),

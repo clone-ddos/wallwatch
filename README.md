@@ -119,7 +119,7 @@ Keys in full screen:
 | `P` or `Space` | pause the screen (counting goes on) |
 | `F` | reload the address list |
 | `H`, `?`, `F1` / `A` | help / about |
-| `Q` | quit, and print the statistics of the session |
+| `Q` | quit (asks for confirmation: `Y` or `Q` again), and print the statistics of the session |
 
 Optional files: `/etc/wallwatch/trusted` (your own addresses or networks, one per line: never counted as attacks)
 and `/etc/wallwatch/update.conf` (for `--update`). Nothing else is read or written.

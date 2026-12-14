@@ -535,10 +535,19 @@ NOT_ATTACK = set(KIND_ORDER[5:])
 SORTS = [('n', T('tentatives', 'attempts')), ('ports', T('ports', 'ports')), ('last', T('dernier', 'last'))]
 
 
-def rows_sources(st, sort, show_private, flt):
+KNOWN = ['', T('scans connus seulement', 'known scans only'), T('inconnues de la liste seulement', 'not known to the list only')]
+
+
+def keep_known(st, ip, known):
+    # K filter: 0 every source, 1 only those in the loaded list, 2 only those not in it (no list loaded: no filter)
+    if not known or not st.feed.n: return True
+    return st.feed.has(ip) == (known == 1)
+
+
+def rows_sources(st, sort, show_private, flt, known=0):
     now = time.time(); out = []
     for ip, s in st.src.items():
-        if not in_view(ip, show_private): continue
+        if not in_view(ip, show_private) or not keep_known(st, ip, known): continue
         if flt and flt not in ip and not any(flt == str(p) for _, p in s.ports): continue
         out.append((ip, s))
     key = {'n': lambda x: -x[1].n, 'ports': lambda x: (-len(x[1].ports), -x[1].n), 'last': lambda x: -x[1].last}[sort]
@@ -559,19 +568,19 @@ def rows_sources(st, sort, show_private, flt):
     return lines
 
 
-def rows_ports(st, show_private, flt):
-    key = (int(time.time()), show_private, flt, len(st.port_n))
+def rows_ports(st, show_private, flt, known=0):
+    key = (int(time.time()), show_private, flt, len(st.port_n), known, st.feed.at)
     if getattr(st, 'portcache', None) and st.portcache[0] == key: return st.portcache[1]
-    r = _rows_ports(st, show_private, flt); st.portcache = (key, r)
+    r = _rows_ports(st, show_private, flt, known); st.portcache = (key, r)
     return r
 
 
-def _rows_ports(st, show_private, flt):
+def _rows_ports(st, show_private, flt, known=0):
     # hits and sources counted over the same addresses: public ones, or all of them with V
     rows = []
     for (proto, port), srcs in st.port_src.items():
         if flt and flt != str(port): continue
-        srcs = {x for x in srcs if in_view(x, show_private)}
+        srcs = {x for x in srcs if in_view(x, show_private) and keep_known(st, x, known)}
         n = sum(st.src[x].ports[(proto, port)] for x in srcs if x in st.src)
         if n: rows.append((n, proto, port, srcs))
     rows.sort(key=lambda r: -r[0])
@@ -779,7 +788,7 @@ def ui(scr, holder=None):
     sock = open_capture(); st = State(); kstats(sock)
     if holder is not None: holder['st'] = st      # kept for the closing statistics, even after Ctrl-C
     start_feed(st)
-    page = 0; sort = 0; top = 0; sel = 0; paused = False; priv = False; flt = ''; nxt = time.time() + 1
+    page = 0; sort = 0; top = 0; sel = 0; paused = False; priv = False; flt = ''; known = 0; nxt = time.time() + 1
     nrefresh = time.time() + 10; nfw = 12; detail = None; frozen = None; about = False; otop = 0
     while True:
         pump(sock, st, time.time() + 0.1 * CPU_BUDGET)    # always: the pause only freezes the screen
@@ -790,7 +799,7 @@ def ui(scr, holder=None):
             st.listen = listening(); st.local = local_addrs(); st.peers = wg_peers(); st.load_trusted(); nrefresh = time.time() + 10; nfw -= 1
             if nfw <= 0: st.fw = fw_open(); nfw = 12
         h, w = scr.getmaxyx(); scr.erase()
-        if paused and frozen and frozen[0] == (page, sort, priv, flt): l1, l2 = frozen[1]
+        if paused and frozen and frozen[0] == (page, sort, priv, flt, known): l1, l2 = frozen[1]
         else: l1, l2 = header(st, priv)
         put(0, 0, l1.ljust(w), curses.A_REVERSE | curses.A_BOLD)
         put(1, 0, l2 + '   ' + spark(st.rate, 30), A['title'])
@@ -801,7 +810,7 @@ def ui(scr, holder=None):
         x = 0
         for i, t in enumerate(tabs): put(2, x, f' {t} ', curses.A_REVERSE if i == page else A['dim']); x += len(t) + 3
         info = (T('tri : ', 'sort: ') + SORTS[sort][1] if page == 0 else '') + (T(' · filtre : ', ' · filter: ') + flt if flt else '') + \
-               (T(' · privées incluses', ' · private included') if priv else '') + (T(' · PAUSE : affichage figé, la capture continue', ' · PAUSED: screen frozen, capture goes on') if paused else '')
+               (T(' · privées incluses', ' · private included') if priv else '') + ((' · K : ' + KNOWN[known] + ('' if st.feed.n else T(' (aucune liste chargée)', ' (no list loaded)'))) if known and page < 2 else '') + (T(' · PAUSE : affichage figé, la capture continue', ' · PAUSED: screen frozen, capture goes on') if paused else '')
         put(2, x + 2, info, A['warn'] if paused else A['dim'])
         vis = h - 5
         if about:
@@ -823,22 +832,22 @@ def ui(scr, holder=None):
         else:
             if page == 0:
                 put(3, 0, f"{T('Source', 'Source'):<40} {T('Tent.', 'Hits'):>7} {'Ports':>5}  {T('Dernier', 'Last'):>6}  {(T('Scan connu', 'Known scan') + ' ') if st.feed.n else ''}{T('Type', 'Kind'):<17} {'Port':<10} {T('Cible', 'Target')}".ljust(w), A['b'])
-                ips = [ip for ip, s in sorted(((ip, s) for ip, s in st.src.items() if in_view(ip, priv)
+                ips = [ip for ip, s in sorted(((ip, s) for ip, s in st.src.items() if in_view(ip, priv) and keep_known(st, ip, known)
                        and (not flt or flt in ip or any(flt == str(p) for _, p in s.ports))),
                        key={'n': lambda x: -x[1].n, 'ports': lambda x: (-len(x[1].ports), -x[1].n), 'last': lambda x: -x[1].last}[SORTS[sort][0]])]
-                body = rows_sources(st, SORTS[sort][0], priv, flt)
-                if paused and frozen and frozen[0] == (page, sort, priv, flt): body, ips = frozen[2], frozen[3]
+                body = rows_sources(st, SORTS[sort][0], priv, flt, known)
+                if paused and frozen and frozen[0] == (page, sort, priv, flt, known): body, ips = frozen[2], frozen[3]
             elif page == 1:
                 put(3, 0, f"{'Port':<12}{'Service':<15}{T('Tent.', 'Hits'):>8} {'Sources':>8}   {T('Cible', 'Target')}".ljust(w), A['b'])
-                body = rows_ports(st, priv, flt); ips = []
-                if paused and frozen and frozen[0] == (page, sort, priv, flt): body = frozen[2]
+                body = rows_ports(st, priv, flt, known); ips = []
+                if paused and frozen and frozen[0] == (page, sort, priv, flt, known): body = frozen[2]
             elif page == 2:
                 body = rows_feed(st, priv); ips = []
-                if paused and frozen and frozen[0] == (page, sort, priv, flt): body = frozen[2]
+                if paused and frozen and frozen[0] == (page, sort, priv, flt, known): body = frozen[2]
             else:
                 body = rows_graph(st, w, vis); ips = []
-                if paused and frozen and frozen[0] == (page, sort, priv, flt): body = frozen[2]
-            if paused and not (frozen and frozen[0] == (page, sort, priv, flt)): frozen = ((page, sort, priv, flt), (l1, l2), body, ips)
+                if paused and frozen and frozen[0] == (page, sort, priv, flt, known): body = frozen[2]
+            if paused and not (frozen and frozen[0] == (page, sort, priv, flt, known)): frozen = ((page, sort, priv, flt, known), (l1, l2), body, ips)
             sel = max(0, min(sel, len(body) - 1)); top = max(0, min(top, sel)); top = max(top, sel - vis + 1)
             for r, line in enumerate(body[top:top + vis]):
                 x = 0
@@ -851,8 +860,8 @@ def ui(scr, holder=None):
                            T(f'aucune source d\'Internet ; {hidden} source(s) du réseau local (LAN, tunnels) : V pour les voir',
                              f'no source from the Internet; {hidden} source(s) from the local network (LAN, tunnels): V to see them')) if hidden else
                     T('rien pour l\'instant : les tentatives apparaissent dès qu\'elles arrivent', 'nothing yet: attempts show as soon as they arrive'), A['warn' if hidden else 'dim'])
-            put(h - 1, 0, T(' 1-4 page · ↑↓ choisir · Entrée détail · T tri · / filtre · V Internet/LAN · P pause · F liste · H aide · A à propos · Q quitter',
-                            ' 1-4 page · ↑↓ select · Enter detail · S sort · / filter · V Internet/LAN · P pause · F list · H help · A about · Q quit').ljust(w), curses.A_REVERSE)
+            put(h - 1, 0, T(' 1-4 page · ↑↓ choisir · Entrée détail · T tri · / filtre · K scans connus · V Internet/LAN · P pause · F liste · H aide · A à propos · Q quitter',
+                            ' 1-4 page · ↑↓ select · Enter detail · S sort · / filter · K known scans · V Internet/LAN · P pause · F list · H help · A about · Q quit').ljust(w), curses.A_REVERSE)
         scr.refresh()
         k = scr.getch()
         if k == -1: continue
@@ -889,6 +898,7 @@ def ui(scr, holder=None):
         elif k in (ord('t'), ord('T'), ord('s'), ord('S')): sort = (sort + 1) % len(SORTS)
         elif k in (ord('p'), ord('P'), ord(' ')): paused = not paused; frozen = None
         elif k in (ord('v'), ord('V')): priv = not priv
+        elif k in (ord('k'), ord('K')): known = (known + 1) % 3; sel = top = 0
         elif k == curses.KEY_DOWN: sel += 1
         elif k == curses.KEY_UP: sel -= 1
         elif k == curses.KEY_NPAGE: sel += vis
@@ -1016,6 +1026,8 @@ def help_lines():
         (T('  Entrée        détail de la source choisie (ports touchés)', '  Enter         detail of the selected source (ports hit)'), ''),
         (T('  T             tri : tentatives, ports, dernier vu', '  S             sort: attempts, ports, last seen'), ''),
         (T('  /             filtre : une adresse (ou un début) ou un port', '  /             filter: an address (or its start) or a port'), ''),
+        (T("  K             pages 1 et 2 : tous ⇄ scans connus seulement (dans la liste) ⇄ inconnues de la liste seulement (ce qu'elle rate)",
+           "  K             pages 1 and 2: all ⇄ known scans only (in the list) ⇄ not known to the list only (what it misses)"), ''),
         (T('  V             vue Internet ⇄ vue LAN : seulement les connexions du réseau local (adresses privées, tunnels, VPN)',
            '  V             Internet view ⇄ LAN view: only the connections from the local network (private addresses, tunnels, VPN)'), ''),
         (T("  P / Espace    pause : fige l'écran, la capture continue", '  P / Space     pause: freezes the screen, capture goes on'), ''),

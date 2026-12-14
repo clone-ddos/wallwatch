@@ -23,7 +23,9 @@ receives the packets it counts.
 
 - Totals in the header (incoming packets per second, attempts) come from kernel counters
   (`PACKET_STATISTICS`, `/proc/net/dev`, `/proc/net/snmp`, `/proc/net/netstat`): they are exact.
-- The per-source detail comes from reading the packets. wallwatch gives itself **25 % of one CPU core** for that.
+- The per-source detail comes from reading the packets. wallwatch gives itself **25 % of one CPU core** for that
+  (`--max-cpu N` to choose). If the server is already busy at start (CPU above 90 %), it takes only 10 % and says so
+  on screen and in the summaries: it never refuses to start, since a flood is when it is most needed.
   If more packets arrive than it can read in that time, the kernel drops the excess from wallwatch's queue (never
   from the server's traffic) and the header shows **"detail: 1 packet in N"**: per-source counts are then multiplied
   by N, and should be read as an estimate.

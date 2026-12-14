@@ -100,6 +100,7 @@ identical, so you always know which version runs.
 ```
 wallwatch                    full screen
 wallwatch --once 30          watch 30 s, then print a summary (scripts, reports)
+wallwatch --max-cpu 10       take at most 10 % of one core (default 25 %; 10 % by itself if the server is busy at start)
 wallwatch --feed URL|FILE    use this address list instead of the machine's current one
 wallwatch --no-feed          no address list
 wallwatch --check            requirements, and what a missing one changes

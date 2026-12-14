@@ -146,6 +146,18 @@ def listening():
     return ports
 
 
+def fw_sig():
+    # fingerprint of the firewall rules: nft terse listing (set contents left out: blocklists change them all the
+    # time), counters removed. About 30 ms; None when nft is missing (iptables-legacy): no change detection
+    try: out = subprocess.run(['nft', '-t', 'list', 'ruleset'], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=5).stdout
+    except (OSError, subprocess.SubprocessError): return None
+    import hashlib
+    # left out too: rules that drop or reject ONE address (fail2ban with firewallcmd-rich-rules adds one per ban)
+    keep = [l for l in re.sub(rb'counter packets \d+ bytes \d+', b'', out).splitlines()
+            if not re.search(rb'saddr [0-9a-fA-F.:]+ .*\b(reject|drop)\b', l)]
+    return hashlib.sha256(b'\n'.join(keep)).hexdigest() if out else None
+
+
 def fw_open():
     # what firewalld lets in: {(proto, port): 'all' | 'some'} ('some' = only for given sources: rich rules, source
     # zones). None = firewalld not active (unknown).
@@ -317,21 +329,27 @@ class State:
         self.seen = 0; self.seen_priv = 0; self.read = 0; self.exact = 0; self.dropped = 0
         self.hist = deque(maxlen=10)            # (time, exact total, rx total) for the per-second rates
         self.rate = deque(maxlen=120)           # (exact attempts per second)
-        self.listen = listening(); self.fw = None; self.fw_pending = False; self.reload_fw(); self.local = local_addrs(); self.eph = eph_range(); self.peers = wg_peers(); self.ct = Conntrack()
+        self.listen = listening(); self.fw = None; self.fw_pending = False; self.fw_sig0 = None; self.fw_changed = False; self.reload_fw(); self.local = local_addrs(); self.eph = eph_range(); self.peers = wg_peers(); self.ct = Conntrack()
         self.rxrate = 0; self.atrate = 0; self.feed = Feed(); self.covcache = None; self.peak = (0, 0)
         self.eff = deque(maxlen=24 * 60); self.eff_next = (int(time.time()) // EFF_STEP + 1) * EFF_STEP
         self.trusted = Feed(); self.trusted_mt = None; self.load_trusted()
 
     def reload_fw(self):
-        # firewall-cmd is slow (about 0.3 s a call, several seconds in all): read the rules in the background so the
-        # screen shows at once and does not freeze at each refresh; until the first reading, targets say so
+        # read once, at start: firewall-cmd is slow (about 0.3 s a call, several seconds in all), so in the background:
+        # the screen shows at once; until it is done, targets say so. A later change of the rules is only reported
+        # (check_fw): the user restarts wallwatch to see the new targets
         if self.fw_pending: return
         self.fw_pending = True
 
         def work():
-            try: self.fw = fw_open()
+            try: self.fw_sig0 = fw_sig(); self.fw = fw_open()
             finally: self.fw_pending = False
         threading.Thread(target=work, daemon=True).start()
+
+    def check_fw(self):
+        if self.fw_pending or self.fw_changed or self.fw_sig0 is None: return
+        sig = fw_sig()
+        if sig is not None and sig != self.fw_sig0: self.fw_changed = True
 
     def load_trusted(self):
         # your own machines (servers, partners): one address or range per line in TRUSTED; reread when it changes
@@ -806,15 +824,14 @@ def ui(scr, holder=None):
     if holder is not None: holder['st'] = st      # kept for the closing statistics, even after Ctrl-C
     start_feed(st)
     page = 0; sort = 0; top = 0; sel = 0; paused = False; priv = False; flt = ''; known = 0; nxt = time.time() + 1
-    nrefresh = time.time() + 10; nfw = 12; detail = None; frozen = None; about = False; otop = 0
+    nrefresh = time.time() + 10; detail = None; frozen = None; about = False; otop = 0
     while True:
         pump(sock, st, time.time() + 0.1 * CPU_BUDGET)    # always: the pause only freezes the screen
         if time.time() >= nxt:
             tick(sock, st)
             nxt += 1
-        if time.time() >= nrefresh:   # listening ports every 10 s; firewalld (costly: firewall-cmd) every 2 min
-            st.listen = listening(); st.local = local_addrs(); st.peers = wg_peers(); st.load_trusted(); nrefresh = time.time() + 10; nfw -= 1
-            if nfw <= 0: st.reload_fw(); nfw = 12
+        if time.time() >= nrefresh:   # listening ports every 10 s; firewall rules: only a change is reported
+            st.listen = listening(); st.local = local_addrs(); st.peers = wg_peers(); st.load_trusted(); st.check_fw(); nrefresh = time.time() + 10
         h, w = scr.getmaxyx(); scr.erase()
         if paused and frozen and frozen[0] == (page, sort, priv, flt, known): l1, l2 = frozen[1]
         else: l1, l2 = header(st, priv)
@@ -832,6 +849,10 @@ def ui(scr, holder=None):
         for i, t in enumerate(tabs): put(2, x, f' {t} ', curses.A_REVERSE if i == page else A['dim']); x += len(t) + 3
         info = (T('tri : ', 'sort: ') + SORTS[sort][1] if page == 0 else '') + (T(' · filtre : ', ' · filter: ') + flt if flt else '') + \
                (T(' · privées incluses', ' · private included') if priv else '') + ((' · M : ' + KNOWN[known] + ('' if st.feed.n else T(' (aucune liste chargée)', ' (no list loaded)'))) if known and page < 2 else '') + (T(' · PAUSE : affichage figé, la capture continue', ' · PAUSED: screen frozen, capture goes on') if paused else '')
+        if st.fw_changed:   # shown first, in red: the Target column no longer matches the firewall
+            fwm = T('RÈGLES DU PARE-FEU MODIFIÉES : relancez wallwatch pour mettre à jour la colonne Cible   ',
+                    'FIREWALL RULES CHANGED: restart wallwatch to update the Target column   ')
+            put(2, x + 2, fwm, A['bad']); x += len(fwm)
         put(2, x + 2, info, A['warn'] if paused else A['dim'])
         vis = h - 5
         if about:
@@ -1115,6 +1136,8 @@ def help_lines():
         (T(f'  confiance         adresse déclarée dans {TRUSTED} (vos machines) : jamais comptée comme attaque',
            f'  trusted           address listed in {TRUSTED} (your machines): never counted as an attack'), ''), ('', ''),
         (T('Cible', 'Target'), 'title'),
+        (T("  (règles du pare-feu lues au lancement ; si elles changent, l'écran l'indique en rouge : relancer wallwatch)",
+           '  (firewall rules read at start; if they change, the screen says so in red: restart wallwatch)'), 'dim'),
         (T('  service joignable           un programme écoute et le pare-feu laisse passer', '  service reachable           a program listens and the firewall lets it in'), ''),
         (T('  fermé par le pare-feu       un programme écoute mais firewalld bloque', '  closed by firewall          a program listens but firewalld blocks'), ''),
         (T('  ouvert à certaines sources  autorisé seulement pour des sources (zones, règles enrichies)', '  open to some sources        allowed only for given sources (zones, rich rules)'), ''),

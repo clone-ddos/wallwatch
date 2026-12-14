@@ -72,7 +72,10 @@ For the port, what happens on this machine:
 
 Listening ports come from `/proc/net/tcp`, `tcp6`, `udp`, `udp6`, with the address each program is bound to: a
 service bound only to private addresses (tunnel, LAN) or to loopback is "no service" for a public source. The firewall view comes from `firewall-cmd`
-(active zones, services, ports, rich rules), read at start and every 2 minutes. Without firewalld, only
+(active zones, services, ports, rich rules), read once at start, in the background (firewall-cmd is slow). Every
+10 seconds a fingerprint of `nft -t list ruleset` is compared with the one taken at start (set contents, counters
+and single-address bans left out): if the rules changed, the screen says "FIREWALL RULES CHANGED: restart wallwatch".
+Without firewalld, only
 "service reachable" / "no service" are shown.
 
 ## Address list

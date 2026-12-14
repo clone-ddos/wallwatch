@@ -666,6 +666,7 @@ def rows_feed(st, show_priv):
     if not f.n:
         if f.note: o.append([(f.note, 'warn')]); o.append([])
         o.append([(T('Aucune liste chargée. Touche F : charger une liste (adresse web ou fichier).', 'No list loaded. Key F: load a list (URL or file).'), 'dim')])
+        o.append([(T('Listes dynamiques (mises à jour automatiquement) : abonnement requis.', 'Dynamic lists (updated automatically): subscription required.'), 'dim')])
         d = feed_default()
         if d: o.append([(T('  proposée : ', '  suggested: ') + re.sub(r'/v1/[0-9a-f]{34}', '/v1/…', d), 'dim')])
         return o
@@ -946,8 +947,8 @@ def ui(scr, holder=None):
         elif k == curses.KEY_BTAB or k == curses.KEY_LEFT: page = (page - 1) % 4; sel = top = 0
         elif k in (ord('f'), ord('F')):
             d = feed_default() if not st.feed.where else st.feed.where
-            q = T(f' liste à charger (adresse web ou fichier) [{re.sub(r"/v1/[0-9a-f]{34}", "/v1/…", d) or "—"}] : ',
-                  f' list to load (URL or file) [{re.sub(r"/v1/[0-9a-f]{34}", "/v1/…", d) or "—"}]: ')
+            q = T(f' liste à charger (adresse web ou fichier ; liste dynamique : abonnement requis) [{re.sub(r"/v1/[0-9a-f]{34}", "/v1/…", d) or "—"}] : ',
+                  f' list to load (URL or file; dynamic list: subscription required) [{re.sub(r"/v1/[0-9a-f]{34}", "/v1/…", d) or "—"}]: ')
             curses.echo(); curses.curs_set(1); put(h - 1, 0, q.ljust(w), curses.A_REVERSE); scr.timeout(-1)
             try: ans = scr.getstr(h - 1, min(len(q), w - 2), 300).decode(errors='ignore').strip()
             except curses.error: ans = ''
@@ -1042,8 +1043,8 @@ def about_lines():
            '  · provided at start (current list of this machine, or --feed), reloaded with key F'), ''),
         (T(f'  · depuis une adresse web : au plus un téléchargement toutes les {FEED_MIN_INTERVAL} s',
            f'  · from a URL: at most one download every {FEED_MIN_INTERVAL} s'), ''),
-        (T('  · listes dynamiques (mises à jour automatiquement) : réservées aux utilisateurs enregistrés (prévu)',
-           '  · dynamic lists (updated automatically): for registered users (planned)'), ''), ('', ''),
+        (T('  · listes dynamiques (mises à jour automatiquement) : abonnement requis (prévu)',
+           '  · dynamic lists (updated automatically): subscription required (planned)'), ''), ('', ''),
         (T('Origine', 'Origin'), 'title'),
         (T('  wallwatch est issu du projet clone-DDOS (clone-ddos.org), un projet collaboratif et ouvert sur les abus',
            '  wallwatch comes from the clone-DDOS project (clone-ddos.org), a collaborative, open project on Internet'), ''),
@@ -1083,6 +1084,7 @@ def help_lines():
         (T('  1 2 3 4 / Tab page Sources / Ports / Liste / Graphique', '  1 2 3 4 / Tab Sources / Ports / List / Graph page'), ''),
         (T('  F             charger une liste d\'adresses (adresse web ou fichier) : colonne « IP malveillante », taux d\'efficacité (page 3), graphique (page 4)',
            '  F             load an address list (URL or file): "Malicious IP" column, effectiveness rate (page 3) and graph (page 4)'), ''),
+        (T('                liste dynamique (mise à jour automatiquement) : abonnement requis', '                dynamic list (updated automatically): subscription required'), ''),
         (T('  ↑ ↓ PgUp PgDn choisir une ligne', '  ↑ ↓ PgUp PgDn select a line'), ''),
         (T('  Entrée        détail de la source choisie (ports touchés)', '  Enter         detail of the selected source (ports hit)'), ''),
         (T('  T             tri : tentatives, ports, dernier vu', '  S             sort: attempts, ports, last seen'), ''),

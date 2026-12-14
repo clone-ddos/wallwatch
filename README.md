@@ -117,7 +117,7 @@ Keys in full screen:
 | `V` | switch between the Internet view and the LAN view (only connections from the local network: private addresses, tunnels, VPN) |
 | `M` | pages 1 and 2: all → known malicious IPs only → not known to the list only (what the list misses) |
 | `P` or `Space` | pause the screen (counting goes on) |
-| `F` | reload the address list |
+| `F` | load or reload an address list (URL or file); dynamic lists (updated automatically) need a subscription |
 | `H`, `?`, `F1` / `A` | help / about |
 | `Q` | quit (asks for confirmation: `Y` or `Q` again), and print the statistics of the session |
 

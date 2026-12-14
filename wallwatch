@@ -553,7 +553,7 @@ def rows_sources(st, sort, show_private, flt):
             pname = T(f'{len(s.ports)} ports', f'{len(s.ports)} ports')
             res = Counter(st.target(pp, nn, private(ip))[0] for pp, nn in s.ports)
             tgt = ' · '.join(f'{v} {t}' for t, v in res.most_common(3)); tst = 'warn' if res.get(T('service joignable', 'service reachable')) else 'ok'
-        lst = ([(T('listée  ', 'listed  '), 'ok') if st.feed.has(ip) else ('        ', '')] if st.feed.n else [])
+        lst = ([(T('connu      ', 'known      '), 'ok') if st.feed.has(ip) else ('           ', '')] if st.feed.n else [])
         lines.append([(f'{ip:<40.40} {s.n:>7} {len(s.ports):>5}  {fmt_age(now - s.last):>6}  ', '')] + lst + [(f'{k:<17} ', kst),
                       (f'{pname:<10} ', 'b'), (tgt, tst)])
     return lines
@@ -632,7 +632,7 @@ def rows_feed(st, show_priv):
               (T(f'  ·  {f.n:,} entrées  ·  chargée il y a {fmt_age(time.time() - f.at)}', f'  ·  {f.n:,} entries  ·  loaded {fmt_age(time.time() - f.at)} ago').replace(',', ' '), 'dim')])
     o.append([])
     c, unl, benign = coverage(st, show_priv)
-    o.append([(f"{T('Type', 'Kind'):<27}{'Sources':>9}{T('listées', 'listed'):>9}{'':>9}{T('Tent.', 'Hits'):>10}{T('listées', 'listed'):>9}{'':>9}", 'b')])
+    o.append([(f"{T('Type', 'Kind'):<27}{'Sources':>9}{T('connues', 'known'):>9}{'':>9}{T('Tent.', 'Hits'):>10}{T('connues', 'known'):>9}{'':>9}", 'b')])
     tot = [0, 0, 0, 0]; att = [0, 0, 0, 0]
     for k in KIND_ORDER:
         r = c.get(k, [0, 0, 0, 0])
@@ -643,7 +643,7 @@ def rows_feed(st, show_priv):
     o.append([(f"{T('attaques (hors usage)', 'attacks (not service use)'):<27.27}{att[0]:>9}{att[1]:>9}{pct(att[1], att[0]):>9}{att[2]:>10}{att[3]:>9}{pct(att[3], att[2]):>9}", 'title')])
     o.append([(f"{T('tout', 'all'):<27}{tot[0]:>9}{tot[1]:>9}{pct(tot[1], tot[0]):>9}{tot[2]:>10}{tot[3]:>9}{pct(tot[3], tot[2]):>9}", 'dim')])
     o.append([])
-    o.append([(T(f'Attaques absentes de la liste ({len(unl)}), les plus actives', f'Attacks not in the list ({len(unl)}), most active'), 'title')])
+    o.append([(T(f'Attaques inconnues de la liste ({len(unl)}), les plus actives', f'Attacks not known to the list ({len(unl)}), most active'), 'title')])
     for ip, sr, k in sorted(unl, key=lambda x: -x[1].n)[:15]:
         o.append([(f'  {ip:<40.40}{sr.n:>7}{len(sr.ports):>6}  ', ''), (k, 'warn')])
     if benign:
@@ -660,8 +660,8 @@ def rows_graph(st, width, height):
     if not st.feed.n:
         o.append([(T('Aucune liste chargée : touche F (la page 4 montre ensuite son efficacité minute par minute).',
                      'No list loaded: key F (page 4 then shows its effectiveness minute by minute).'), 'dim')])
-    o.append([(T('Sources attaquantes par minute : vert = dans la liste, jaune = absentes',
-                 'Attacking sources per minute: green = in the list, yellow = not in it'), 'title')])
+    o.append([(T('Sources attaquantes par minute : vert = scan connu, jaune = inconnues',
+                 'Attacking sources per minute: green = known scan, yellow = unknown'), 'title')])
     o.append([])
     o += eff_graph(st, max(10, (width - 10) // 2), max(4, height - 8))
     return o
@@ -684,8 +684,8 @@ def header(st, show_priv=False):
                 (T(f" (+ LAN : {npriv} sources, touche V)", f" (+ LAN: {npriv} sources, key V)") if npriv else ''))
     l2 = (head +
           (T(f" · détail : 1 paquet sur {f:.0f}", f" · detail: 1 packet in {f:.0f}") if f > 1.05 else '') +
-          (T(f" · attaquants déjà dans la liste : {coverage_attacks(st, show_priv)[0]} sur {coverage_attacks(st, show_priv)[1]} ({pct(*coverage_attacks(st, show_priv)).strip()})",
-             f" · attackers already in the list: {coverage_attacks(st, show_priv)[0]} of {coverage_attacks(st, show_priv)[1]} ({pct(*coverage_attacks(st, show_priv)).strip()})") if st.feed.n and not show_priv else '' if show_priv else
+          (T(f" · scan connu : {coverage_attacks(st, show_priv)[0]} attaquants sur {coverage_attacks(st, show_priv)[1]} ({pct(*coverage_attacks(st, show_priv)).strip()})",
+             f" · known scan: {coverage_attacks(st, show_priv)[0]} of {coverage_attacks(st, show_priv)[1]} ({pct(*coverage_attacks(st, show_priv)).strip()})") if st.feed.n and not show_priv else '' if show_priv else
            (T(' · liste : erreur (page 3)', ' · list: error (page 3)') if st.feed.err else T(' · aucune liste (F)', ' · no list (F)'))) +
           (T(f" · SYN cookies {syncook}", f" · SYN cookies {syncook}") if syncook else '') +
           (T(f" · connexions perdues {ldrop}", f" · dropped connections {ldrop}") if ldrop else ''))
@@ -696,7 +696,7 @@ def summary(st, top=15):
     l1, l2 = header(st)
     print(l1); print(l2); print()
     print(T('Sources', 'Sources'))
-    print(f"{'':<40} {T('Tent.', 'Hits'):>7} {'Ports':>5}  {T('Dernier', 'Last'):>6}  {(T('Liste', 'List') + '    ') if st.feed.n else ''}{T('Type', 'Kind'):<17} {T('Port', 'Port'):<10} {T('Cible', 'Target')}")
+    print(f"{'':<40} {T('Tent.', 'Hits'):>7} {'Ports':>5}  {T('Dernier', 'Last'):>6}  {(T('Scan connu', 'Known scan') + ' ') if st.feed.n else ''}{T('Type', 'Kind'):<17} {T('Port', 'Port'):<10} {T('Cible', 'Target')}")
     for line in rows_sources(st, 'n', False, '')[:top]: print(''.join(t for t, _ in line).rstrip())
     print(); print(T('Ports visés', 'Ports targeted'))
     print(f"{'Port':<12}{'Service':<15}{T('Tent.', 'Hits'):>8} {'Sources':>8}   {T('Cible', 'Target')}")
@@ -715,7 +715,7 @@ def closing(st):
     if st.peak[0]: print(T(f'  pic : {st.peak[0]} tentatives/s à {fmt(st.peak[1])[11:]}', f'  peak: {st.peak[0]} attempts/s at {fmt(st.peak[1])[11:]}'))
     if f > 1.05: print(T(f'  détail échantillonné : 1 paquet sur {f:.0f} (inondation)', f'  detail sampled: 1 packet in {f:.0f} (flood)'))
     c, unl, _ = coverage(st, False)
-    print(); print(f"  {T('Type', 'Kind'):<27}{'Sources':>9}{T('Tent.', 'Hits'):>10}" + (f"{T('listées', 'listed'):>12}" if st.feed.n else ''))
+    print(); print(f"  {T('Type', 'Kind'):<27}{'Sources':>9}{T('Tent.', 'Hits'):>10}" + (f"{T('connues', 'known'):>12}" if st.feed.n else ''))
     for k in KIND_ORDER:
         r = c.get(k, [0, 0, 0, 0])
         if r[0]: print(f'  {k:<27}{r[0]:>9}{r[2]:>10}' + (f'{pct(r[1], r[0]):>12}' if st.feed.n else ''))
@@ -751,7 +751,7 @@ def run_once(sec):
     if not st.feed.n:
         print(); print(st.feed.err or st.feed.note or T('aucune liste', 'no list'))
     if st.feed.n:
-        print(); print(T('Liste', 'List'))
+        print(); print(T('Scan connu', 'Known scan'))
         for line in rows_feed(st, False): print(''.join(t for t, _ in line).rstrip())
 
 
@@ -797,7 +797,7 @@ def ui(scr, holder=None):
         nsrc = sum(1 for ip in st.src if in_view(ip, priv))
         nprt = sum(1 for k, v in st.port_src.items() if any(in_view(x, priv) for x in v))
         tabs = [f'1 Sources ({nsrc})', f'2 Ports ({nprt})',
-                T('3 Liste', '3 List') + (f' ({pct(*coverage_attacks(st, False)).strip()})' if st.feed.n else ''), T('4 Graphique', '4 Graph')]
+                T('3 Scan connu', '3 Known scan') + (f' ({pct(*coverage_attacks(st, False)).strip()})' if st.feed.n else ''), T('4 Graphique', '4 Graph')]
         x = 0
         for i, t in enumerate(tabs): put(2, x, f' {t} ', curses.A_REVERSE if i == page else A['dim']); x += len(t) + 3
         info = (T('tri : ', 'sort: ') + SORTS[sort][1] if page == 0 else '') + (T(' · filtre : ', ' · filter: ') + flt if flt else '') + \
@@ -822,7 +822,7 @@ def ui(scr, holder=None):
             put(h - 1, 0, T(' Échap/Entrée retour · Q quitter', ' Esc/Enter back · Q quit').ljust(w), curses.A_REVERSE)
         else:
             if page == 0:
-                put(3, 0, f"{T('Source', 'Source'):<40} {T('Tent.', 'Hits'):>7} {'Ports':>5}  {T('Dernier', 'Last'):>6}  {(T('Liste', 'List') + '    ') if st.feed.n else ''}{T('Type', 'Kind'):<17} {'Port':<10} {T('Cible', 'Target')}".ljust(w), A['b'])
+                put(3, 0, f"{T('Source', 'Source'):<40} {T('Tent.', 'Hits'):>7} {'Ports':>5}  {T('Dernier', 'Last'):>6}  {(T('Scan connu', 'Known scan') + ' ') if st.feed.n else ''}{T('Type', 'Kind'):<17} {'Port':<10} {T('Cible', 'Target')}".ljust(w), A['b'])
                 ips = [ip for ip, s in sorted(((ip, s) for ip, s in st.src.items() if in_view(ip, priv)
                        and (not flt or flt in ip or any(flt == str(p) for _, p in s.ports))),
                        key={'n': lambda x: -x[1].n, 'ports': lambda x: (-len(x[1].ports), -x[1].n), 'last': lambda x: -x[1].last}[SORTS[sort][0]])]
@@ -1010,8 +1010,8 @@ def help_lines():
         (T('Aide', 'Help'), 'title'), ('', ''),
         (T('Touches', 'Keys'), 'title'),
         (T('  1 2 3 4 / Tab page Sources / Ports / Liste / Graphique', '  1 2 3 4 / Tab Sources / Ports / List / Graph page'), ''),
-        (T('  F             charger une liste d\'adresses (adresse web ou fichier) : colonne « listée », taux d\'efficacité (page 3), graphique (page 4)',
-           '  F             load an address list (URL or file): "listed" column, effectiveness rate (page 3) and graph (page 4)'), ''),
+        (T('  F             charger une liste d\'adresses (adresse web ou fichier) : colonne « Scan connu », taux d\'efficacité (page 3), graphique (page 4)',
+           '  F             load an address list (URL or file): "Known scan" column, effectiveness rate (page 3) and graph (page 4)'), ''),
         (T('  ↑ ↓ PgUp PgDn choisir une ligne', '  ↑ ↓ PgUp PgDn select a line'), ''),
         (T('  Entrée        détail de la source choisie (ports touchés)', '  Enter         detail of the selected source (ports hit)'), ''),
         (T('  T             tri : tentatives, ports, dernier vu', '  S             sort: attempts, ports, last seen'), ''),
@@ -1031,8 +1031,8 @@ def help_lines():
            '  Hits        attempts: TCP SYN, UDP datagram to a port, ping (replies to your own requests are not counted)'), ''),
         (T('  Ports       nombre de ports différents visés par cette source', '  Ports       number of different ports this source aimed at'), ''),
         (T('  Dernier     temps écoulé depuis sa dernière tentative', '  Last        time since its last attempt'), ''),
-        (T("  Liste       « listée » : l'adresse est dans la liste chargée (F) ; colonne absente sans liste",
-           '  List        "listed": the address is in the loaded list (F); column absent without a list'), ''),
+        (T("  Scan connu  « connu » : l'adresse est dans la liste chargée (F), déjà repérée ; colonne absente sans liste",
+           '  Known scan  "known": the address is in the loaded list (F), already spotted; column absent without a list'), ''),
         (T('  Type        comportement de la source (voir « Type » plus bas)', '  Kind        behaviour of the source (see "Kind" below)'), ''),
         (T('  Port        port le plus visé ; « N ports » si plusieurs (Entrée : le détail)', '  Port        most targeted port; "N ports" if several (Enter: detail)'), ''),
         (T('  Cible       ce que la source a trouvé sur ce port (voir « Cible » plus bas) ; avec plusieurs ports : le décompte par résultat',
@@ -1044,15 +1044,15 @@ def help_lines():
         (T('  Tent.       tentatives reçues sur ce port', '  Hits        attempts received on this port'), ''),
         (T('  Sources     nombre d\'adresses différentes ; « ← distribué » à partir de 20 sources', '  Sources     number of different addresses; "← distributed" from 20 sources'), ''),
         (T("  Cible       état du port vu de l'extérieur (voir « Cible » plus bas)", '  Target      state of the port seen from outside (see "Target" below)'), ''), ('', ''),
-        (T('Colonnes — page 3 Liste (efficacité de la liste chargée, par type)', 'Columns — page 3 List (effectiveness of the loaded list, per kind)'), 'title'),
-        (T('  Sources / listées / %   sources de ce type, combien sont dans la liste, quelle part',
-           '  Sources / listed / %    sources of this kind, how many are in the list, what share'), ''),
-        (T('  Tent. / listées / %     même chose en tentatives (une source très active pèse plus)',
-           '  Hits / listed / %       same in attempts (a very active source weighs more)'), ''),
+        (T('Colonnes — page 3 Scan connu (efficacité de la liste chargée, par type)', 'Columns — page 3 Known scan (effectiveness of the loaded list, per kind)'), 'title'),
+        (T('  Sources / connues / %   sources de ce type, combien sont dans la liste, quelle part',
+           '  Sources / known / %     sources of this kind, how many are in the list, what share'), ''),
+        (T('  Tent. / connues / %     même chose en tentatives (une source très active pèse plus)',
+           '  Hits / known / %        same in attempts (a very active source weighs more)'), ''),
         (T('  attaques (hors usage)   total sans « usage du service », « pair de tunnel » et « confiance » : le chiffre qui compte',
            '  attacks (not service use)  total without "service use", "tunnel peer" and "trusted": the figure that matters'), ''),
-        (T('  page 4 : sources attaquantes par minute, vert = dans la liste, jaune = absentes',
-           '  page 4: attacking sources per minute, green = in the list, yellow = not in it'), ''), ('', ''),
+        (T('  page 4 : sources attaquantes par minute, vert = scan connu, jaune = inconnues',
+           '  page 4: attacking sources per minute, green = known scan, yellow = unknown'), ''), ('', ''),
         (T('Type', 'Kind'), 'title'),
         (T('  inondation        ≥ 100 tentatives/s depuis la source (sur 10 s)', '  flood             ≥ 100 attempts/s from the source (over 10 s)'), ''),
         (T('  balayage          ≥ 10 ports différents', '  port scan         ≥ 10 different ports'), ''),

@@ -7,6 +7,10 @@ attempts: who tries, on which port, what it looks like, and whether the firewall
 for**: close a port left open by mistake, restrict a service to the addresses that need it, check that a firewall change
 did what was intended.
 
+*Network and firewall diagnostic tool for Linux servers.*
+Keywords: `firewall` · `firewall-audit` · `network-monitoring` · `security` · `intrusion-detection` · `port-scan` ·
+`brute-force` · `tui` · `sysadmin` · `linux`
+
 ![Sources page](docs/screenshots/sources.png)
 
 ## What it is

@@ -803,7 +803,11 @@ def ui(scr, holder=None):
         if paused and frozen and frozen[0] == (page, sort, priv, flt, known): l1, l2 = frozen[1]
         else: l1, l2 = header(st, priv)
         put(0, 0, l1.ljust(w), curses.A_REVERSE | curses.A_BOLD)
-        put(1, 0, l2 + '   ' + spark(st.rate, 30), A['title'])
+        # attempts graph (last 30 s) at the right of the first line, next to "attempts N/s": the second line is long
+        # (counts + list rate) and pushed it off narrower screens; it shrinks rather than vanish
+        sw = min(30, w - len(l1) - 4)
+        if sw >= 8: put(0, w - sw - 1, spark(st.rate, sw), curses.A_REVERSE | curses.A_BOLD)
+        put(1, 0, l2, A['title'])
         nsrc = sum(1 for ip in st.src if in_view(ip, priv))
         nprt = sum(1 for k, v in st.port_src.items() if any(in_view(x, priv) for x in v))
         tabs = [f'1 Sources ({nsrc})', f'2 Ports ({nprt})',
@@ -1053,7 +1057,7 @@ def help_lines():
         (T('  H / ?         cette aide       A   à propos       Q   quitter (confirmer : O ou Q)', '  H / ?         this help        A   about          Q   quit (confirm: Y or Q)'), ''), ('', ''),
         (T('En-tête', 'Header'), 'title'),
         (T('  reçu        paquets entrants par seconde, toutes interfaces (noyau)', '  in          incoming packets per second, every interface (kernel)'), ''),
-        (T('  tentatives  nouvelles tentatives par seconde ; graphique : 30 dernières secondes', '  attempts    new attempts per second; graph: last 30 seconds'), ''),
+        (T('  tentatives  nouvelles tentatives par seconde ; graphique en haut à droite : 30 dernières secondes', '  attempts    new attempts per second; graph at the top right: last 30 seconds'), ''),
         (T('  1 paquet sur N   détail échantillonné (inondation) ; SYN cookies / connexions perdues : signes d\'inondation SYN',
            '  1 packet in N    detail sampled (flood); SYN cookies / dropped connections: signs of a SYN flood'), ''), ('', ''),
         (T('Colonnes — page 1 Sources (une ligne par adresse qui a tenté une connexion)', 'Columns — page 1 Sources (one line per address that tried to connect)'), 'title'),

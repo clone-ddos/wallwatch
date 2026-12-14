@@ -111,6 +111,7 @@ Keys in full screen:
 | `↑` `↓`, `Enter` | select a line, open its detail |
 | `S` / `/` | change the sort / filter the lines |
 | `V` | switch between the Internet view and the LAN view (only connections from the local network: private addresses, tunnels, VPN) |
+| `M` | pages 1 and 2: all → known malicious IPs only → not known to the list only (what the list misses) |
 | `P` or `Space` | pause the screen (counting goes on) |
 | `F` | reload the address list |
 | `H`, `?`, `F1` / `A` | help / about |

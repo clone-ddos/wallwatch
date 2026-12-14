@@ -808,7 +808,7 @@ def ui(scr, holder=None):
             lines = about_lines() if about == 'about' else help_lines()
             otop = max(0, min(otop, len(lines) - (h - 5)))
             for r, (t, stl) in enumerate(lines[otop:otop + h - 5]): put(4 + r, 2, t, A.get(stl, 0))
-            put(h - 1, 0, T(' Échap retour · ↑↓ défiler · Q quitter', ' Esc back · ↑↓ scroll · Q quit').ljust(w), curses.A_REVERSE)
+            put(h - 1, 0, T(' Échap retour · ↑↓ PgUp PgDn défiler · Q quitter', ' Esc back · ↑↓ PgUp PgDn scroll · Q quit').ljust(w), curses.A_REVERSE)
         elif detail and detail in st.src:
             s = st.src[detail]; now = time.time()
             put(4, 0, detail, A['title'])
@@ -863,6 +863,8 @@ def ui(scr, holder=None):
         if about:
             if k == curses.KEY_DOWN: otop += 1
             elif k == curses.KEY_UP: otop = max(0, otop - 1)
+            elif k in (curses.KEY_NPAGE, ord(' ')): otop += max(1, h - 6)
+            elif k == curses.KEY_PPAGE: otop = max(0, otop - max(1, h - 6))
             elif k in (27, 10, 13, ord('a'), ord('A'), ord('h'), ord('H'), ord('?'), curses.KEY_F1): about = False
             continue
         if k in (ord('a'), ord('A')): about = 'about'; otop = 0; continue
@@ -1023,12 +1025,42 @@ def help_lines():
         (T('  tentatives  nouvelles tentatives par seconde ; graphique : 30 dernières secondes', '  attempts    new attempts per second; graph: last 30 seconds'), ''),
         (T('  1 paquet sur N   détail échantillonné (inondation) ; SYN cookies / connexions perdues : signes d\'inondation SYN',
            '  1 packet in N    detail sampled (flood); SYN cookies / dropped connections: signs of a SYN flood'), ''), ('', ''),
+        (T('Colonnes — page 1 Sources (une ligne par adresse qui a tenté une connexion)', 'Columns — page 1 Sources (one line per address that tried to connect)'), 'title'),
+        (T("  Source      adresse d'origine (IPv4 ou IPv6)", '  Source      origin address (IPv4 or IPv6)'), ''),
+        (T('  Tent.       tentatives : SYN TCP, datagramme UDP vers un port, ping (les réponses à vos propres requêtes ne comptent pas)',
+           '  Hits        attempts: TCP SYN, UDP datagram to a port, ping (replies to your own requests are not counted)'), ''),
+        (T('  Ports       nombre de ports différents visés par cette source', '  Ports       number of different ports this source aimed at'), ''),
+        (T('  Dernier     temps écoulé depuis sa dernière tentative', '  Last        time since its last attempt'), ''),
+        (T("  Liste       « listée » : l'adresse est dans la liste chargée (F) ; colonne absente sans liste",
+           '  List        "listed": the address is in the loaded list (F); column absent without a list'), ''),
+        (T('  Type        comportement de la source (voir « Type » plus bas)', '  Kind        behaviour of the source (see "Kind" below)'), ''),
+        (T('  Port        port le plus visé ; « N ports » si plusieurs (Entrée : le détail)', '  Port        most targeted port; "N ports" if several (Enter: detail)'), ''),
+        (T('  Cible       ce que la source a trouvé sur ce port (voir « Cible » plus bas) ; avec plusieurs ports : le décompte par résultat',
+           '  Target      what the source found on that port (see "Target" below); with several ports: count per result'), ''), ('', ''),
+        (T('Colonnes — page 2 Ports (une ligne par port visé)', 'Columns — page 2 Ports (one line per port aimed at)'), 'title'),
+        (T('  Port        numéro/protocole (tcp, udp) ou ping', '  Port        number/protocol (tcp, udp) or ping'), ''),
+        (T('  Service     nom usuel du port (/etc/services), pas forcément ce qui tourne réellement',
+           '  Service     usual name of the port (/etc/services), not necessarily what really runs'), ''),
+        (T('  Tent.       tentatives reçues sur ce port', '  Hits        attempts received on this port'), ''),
+        (T('  Sources     nombre d\'adresses différentes ; « ← distribué » à partir de 20 sources', '  Sources     number of different addresses; "← distributed" from 20 sources'), ''),
+        (T("  Cible       état du port vu de l'extérieur (voir « Cible » plus bas)", '  Target      state of the port seen from outside (see "Target" below)'), ''), ('', ''),
+        (T('Colonnes — page 3 Liste (efficacité de la liste chargée, par type)', 'Columns — page 3 List (effectiveness of the loaded list, per kind)'), 'title'),
+        (T('  Sources / listées / %   sources de ce type, combien sont dans la liste, quelle part',
+           '  Sources / listed / %    sources of this kind, how many are in the list, what share'), ''),
+        (T('  Tent. / listées / %     même chose en tentatives (une source très active pèse plus)',
+           '  Hits / listed / %       same in attempts (a very active source weighs more)'), ''),
+        (T('  attaques (hors usage)   total sans « usage du service », « pair de tunnel » et « confiance » : le chiffre qui compte',
+           '  attacks (not service use)  total without "service use", "tunnel peer" and "trusted": the figure that matters'), ''),
+        (T('  page 4 : sources attaquantes par minute, vert = dans la liste, jaune = absentes',
+           '  page 4: attacking sources per minute, green = in the list, yellow = not in it'), ''), ('', ''),
         (T('Type', 'Kind'), 'title'),
         (T('  inondation        ≥ 100 tentatives/s depuis la source (sur 10 s)', '  flood             ≥ 100 attempts/s from the source (over 10 s)'), ''),
         (T('  balayage          ≥ 10 ports différents', '  port scan         ≥ 10 different ports'), ''),
         (T("  force brute       ≥ 10 tentatives sur un port d'authentification (SSH, RDP, bases, mail…)", '  brute force       ≥ 10 attempts on a login port (SSH, RDP, databases, mail…)'), ''),
         (T('  usage du service  seulement des services joignables, ouverts à tous, hors connexion (DNS, web 80+443…)', '  service use       only reachable services open to all, not login ports (DNS, web 80+443…)'), ''),
         (T('  répété / sondage  ≥ 20 tentatives / quelques tentatives', '  repeated / probe  ≥ 20 attempts / a few attempts'), ''),
+        (T('  pair de tunnel    extrémité d\'un de vos tunnels WireGuard : jamais comptée comme attaque',
+           '  tunnel peer       endpoint of one of your WireGuard tunnels: never counted as an attack'), ''),
         (T(f'  confiance         adresse déclarée dans {TRUSTED} (vos machines) : jamais comptée comme attaque',
            f'  trusted           address listed in {TRUSTED} (your machines): never counted as an attack'), ''), ('', ''),
         (T('Cible', 'Target'), 'title'),

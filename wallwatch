@@ -869,14 +869,24 @@ def ui(scr, holder=None):
         if k > 255:   # numeric keypad in "application" mode: curses names its keys instead of giving digits
             try: k = ord(KEYPAD.get(curses.keyname(k).decode(), '')) if KEYPAD.get(curses.keyname(k).decode()) else k
             except (ValueError, TypeError): pass
-        if k in (ord('q'), ord('Q')):   # confirm: quitting ends the capture and its counts cannot be recovered
-            put(h - 1, 0, T(" Quitter wallwatch ? L'activité en cours sera close (un bilan s'affiche).  O / Q = oui · autre touche = non",
-                            ' Quit wallwatch? The current activity will be closed (a summary is printed).  Y / Q = yes · any other key = no').ljust(w), A['bad'] | curses.A_REVERSE)
-            scr.refresh(); scr.timeout(-1)
+        if k in (ord('q'), ord('Q')):   # confirm in a small centred window: quitting closes the current activity
+            msg = [T('Quitter wallwatch ?', 'Quit wallwatch?'),
+                   '',
+                   T("L'activité en cours sera close (un bilan s'affiche).", 'The current activity will be closed (a summary is printed).'),
+                   '',
+                   T('O ou Q : oui      autre touche : non', 'Y or Q: yes      any other key: no')]
+            sh_, sw_ = scr.getmaxyx(); bw = min(sw_ - 2, max(len(m) for m in msg) + 6); bh = len(msg) + 4
+            try:
+                win = curses.newwin(bh, bw, max(0, (sh_ - bh) // 2), max(0, (sw_ - bw) // 2)); win.erase(); win.box()
+                for i, m in enumerate(msg):
+                    win.addnstr(2 + i, max(2, (bw - len(m)) // 2), m, bw - 4, A['b'] if i == 0 else 0)
+                win.refresh()
+            except curses.error: pass
+            scr.timeout(-1)
             try: c = scr.getch()
             finally: scr.timeout(100)
             if c in (ord('q'), ord('Q'), ord('y'), ord('Y'), ord('o'), ord('O')): return st
-            continue
+            scr.touchwin(); continue
         if about:
             if k == curses.KEY_DOWN: otop += 1
             elif k == curses.KEY_UP: otop = max(0, otop - 1)

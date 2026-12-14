@@ -142,7 +142,7 @@ service (to check).
 
 ![Malicious IP page](docs/screenshots/list.png)
 
-**4 — Graph.** Attacking sources of the last minute, one point every 5 seconds (sliding window): green = known malicious IP, yellow = unknown. It shows whether the list
+**4 — Graph.** Attacking sources of the last minute, one point every 5 seconds (sliding window): red = known malicious IP, yellow = unknown. It shows whether the list
 keeps up over time.
 
 ![Graph page](docs/screenshots/graph.png)

@@ -529,7 +529,7 @@ def eff_graph(st, width=60, height=8):
         line = [('  ', '')]
         for _, n, hit, _ in pts:
             lv_all = n / top * height; lv_hit = (hit or 0) / top * height
-            if lv_all >= row - 0.5: line.append(('█ ', 'ok' if lv_hit >= row - 0.5 else 'warn'))
+            if lv_all >= row - 0.5: line.append(('█ ', 'bad' if lv_hit >= row - 0.5 else 'warn'))
             else: line.append(('  ', ''))
         if row == height: line.append((f' {top}', 'dim'))
         o.append(line)
@@ -701,8 +701,8 @@ def rows_graph(st, width, height):
     if not st.feed.n:
         o.append([(T('Aucune liste chargée : touche F (la page 4 montre ensuite son efficacité, mise à jour toutes les 5 s).',
                      'No list loaded: key F (page 4 then shows its effectiveness, updated every 5 s).'), 'dim')])
-    o.append([(T('Sources attaquantes de la dernière minute, toutes les 5 s : vert = IP malveillante connue, jaune = inconnues',
-                 'Attacking sources of the last minute, every 5 s: green = known malicious IP, yellow = unknown'), 'title')])
+    o.append([(T('Sources attaquantes de la dernière minute, toutes les 5 s : rouge = IP malveillante connue, jaune = inconnues',
+                 'Attacking sources of the last minute, every 5 s: red = known malicious IP, yellow = unknown'), 'title')])
     o.append([])
     o += eff_graph(st, max(10, (width - 10) // 2), max(4, height - 8))
     return o
@@ -1124,8 +1124,8 @@ def help_lines():
            '  Hits / known / %        same in attempts (a very active source weighs more)'), ''),
         (T('  attaques (hors usage)   total sans « usage du service », « pair de tunnel » et « confiance » : le chiffre qui compte',
            '  attacks (not service use)  total without "service use", "tunnel peer" and "trusted": the figure that matters'), ''),
-        (T('  page 4 : sources attaquantes de la dernière minute (fenêtre glissante, un point toutes les 5 s), vert = IP malveillante connue, jaune = inconnues',
-           '  page 4: attacking sources of the last minute (sliding window, one point every 5 s), green = known malicious IP, yellow = unknown'), ''), ('', ''),
+        (T('  page 4 : sources attaquantes de la dernière minute (fenêtre glissante, un point toutes les 5 s), rouge = IP malveillante connue, jaune = inconnues',
+           '  page 4: attacking sources of the last minute (sliding window, one point every 5 s), red = known malicious IP, yellow = unknown'), ''), ('', ''),
         (T('Type', 'Kind'), 'title'),
         (T('  inondation        ≥ 100 tentatives/s depuis la source (sur 10 s)', '  flood             ≥ 100 attempts/s from the source (over 10 s)'), ''),
         (T('  balayage          ≥ 10 ports différents', '  port scan         ≥ 10 different ports'), ''),

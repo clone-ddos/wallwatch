@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 # Screenshots for the README: run wallwatch's own collection for N seconds on this machine, then render its pages
 # as HTML (same layout as the full screen) and turn them into PNG with a headless browser (chromium-shot).
-# Anonymised for publication: host name replaced, last byte of every IPv4 address masked, IPv6 shortened.
+# Anonymised for publication: host name replaced, last byte of every IPv4 address masked, IPv6 shortened; our own
+# machines (trusted list, tunnel peers, private addresses) left out, and so are the sources and ports that would reveal
+# this server's own services (a listening port outside the common public ones, PUBLIC_OK).
 #   tools/screens.py SECONDS OUTDIR
 import html, importlib.machinery, importlib.util, os, re, socket, subprocess, sys, time
 
@@ -28,8 +30,12 @@ while time.time() < end:
     if time.time() >= nxt: w.tick(sock, st); nxt += 1
 w.tick(sock, st)
 
-# our own machines (trusted list) and private addresses are left out of published screenshots
-for ip in [ip for ip in st.src if st.trusted.has(ip) or w.private(ip)]:
+PUBLIC_OK = {('tcp', 22), ('tcp', 25), ('tcp', 80), ('tcp', 443), ('udp', 53), ('tcp', 53), ('udp', 123), ('tcp', 587), ('tcp', 993)}
+def reveals(key):   # a port where something listens, or that the firewall lets in, other than the common public services:
+    # either says too much about the server
+    if key[0] == 'icmp' or key in PUBLIC_OK: return False
+    return st.listens(key[0], key[1]) or (st.fw is not None and key in st.fw)
+for ip in [ip for ip in st.src if st.trusted.has(ip) or w.private(ip) or ip in st.peers or any(reveals(k) for k in st.src[ip].ports)]:
     src_ = st.src.pop(ip); st.seen -= src_.n
     if w.private(ip): st.seen_priv -= src_.n
     for key, c in src_.ports.items():
@@ -37,7 +43,7 @@ for ip in [ip for ip in st.src if st.trusted.has(ip) or w.private(ip)]:
         if st.port_n[key] <= 0: del st.port_n[key]; st.port_src.pop(key, None)
 st.covcache = None
 
-W, H = 150, 46
+W, H = 172, 46
 COL = {'title': 'color:#5fd7ff;font-weight:bold', 'ok': 'color:#5fd75f', 'warn': 'color:#ffd75f', 'bad': 'color:#ff5f5f;font-weight:bold',
        'dim': 'color:#8a8a8a', 'b': 'font-weight:bold', 'bar': 'color:#5fd7ff', '': ''}
 REV = 'background:#d0d0d0;color:#111'
@@ -50,21 +56,22 @@ def frame(page, rows, colhead=None):
     l1, l2 = w.header(st, False)
     nsrc = sum(1 for ip in st.src if not w.private(ip))
     nprt = sum(1 for k, v in st.port_src.items() if any(not w.private(x) for x in v))
-    tabs = [f'1 Sources ({nsrc})', f'2 Ports ({nprt})', '3 List' + (f' ({w.pct(*w.coverage_attacks(st, False)).strip()})' if st.feed.n else ''), '4 Graph']
-    lines = [seg(l1.ljust(W), '', True), seg(l2 + '   ' + w.spark(st.rate, 30), 'title')]
+    tabs = [f'1 Sources ({nsrc})', f'2 Ports ({nprt})', '3 Malicious IP' + (f' ({w.pct(*w.coverage_attacks(st, False)).strip()})' if st.feed.n else ''), '4 Graph']
+    sw = min(30, W - len(l1) - 4)
+    lines = [seg(l1.ljust(W - sw - 1), '', True) + seg(w.spark(st.rate, sw).ljust(sw + 1), '', True), seg(l2, 'title')]
     t = ''.join(seg(f' {x} ', '', i == page) if i == page else seg(f' {x} ', 'dim') + ' ' for i, x in enumerate(tabs))
     lines.append(t + seg('  sort: attempts' if page == 0 else '', 'dim'))
     lines.append(seg((colhead or '').ljust(W), 'b'))
     for r in rows[:H - 6]: lines.append(''.join(seg(x, s) for x, s in r))
     while len(lines) < H - 1: lines.append('')
-    lines.append(seg(' 1-4 page · ↑↓ select · Enter detail · S sort · / filter · V private · P pause · F list · H help · A about · Q quit'.ljust(W), '', True))
+    lines.append(seg(' 1-4 page · ↑↓ select · Enter detail · S sort · / filter · M malicious IPs · V Internet/LAN · P pause · F list · H help · A about · Q quit'.ljust(W), '', True))
     return lines
 
 def page_text(lines_styled):
     return [[(t, s)] for t, s in lines_styled]
 
 frames = {
- 'sources': frame(0, w.rows_sources(st, 'n', False, ''), f"{'Source':<40} {'Hits':>7} {'Ports':>5}  {'Last':>6}  {'List    ' if st.feed.n else ''}{'Kind':<17} {'Port':<10} Target"),
+ 'sources': frame(0, w.rows_sources(st, 'n', False, ''), f"{'Source':<40} {'Hits':>7} {'Ports':>5}  {'Last':>6}  {(w.MAL_COL + ' ') if st.feed.n else ''}{'Kind':<17} {'Port':<10} Target"),
  'ports': frame(1, w.rows_ports(st, False, ''), f"{'Port':<12}{'Service':<15}{'Hits':>8} {'Sources':>8}   Target"),
  'list': frame(2, w.rows_feed(st, False)),
  'graph': frame(3, w.rows_graph(st, W, H - 6)),

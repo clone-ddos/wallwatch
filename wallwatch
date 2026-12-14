@@ -960,6 +960,7 @@ def about_lines():
     return [
         (f'wallwatch {VERSION} (build {BUILD}) — free edition', 'title'), ('', ''),
         (T('Qui frappe à la porte de ce serveur, en direct.', 'Who is knocking on this server, live.'), 'b'),
+        (T('Catégorie : outil de diagnostic réseau et pare-feu pour serveurs Linux.', 'Category: network and firewall diagnostic tool for Linux servers.'), 'dim'),
         (T('Il sert à diagnostiquer le trafic réellement reçu par votre serveur, et à apporter les corrections qui s\'imposent.',
            'It shows the traffic your server really receives, so you can diagnose its exposure and make the corrections it calls for.'), ''),
         (T("Les nouvelles tentatives entrantes (TCP SYN, UDP, ping) regroupées par source et par port, classées",

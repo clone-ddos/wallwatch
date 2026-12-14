@@ -86,7 +86,8 @@ Without firewalld, only
 - Single addresses are kept in a set, networks are merged and searched by bisection: a lookup costs microseconds,
   even with hundreds of thousands of entries.
 - **Rate** = attacking sources (not service use, not trusted) found in the list / all attacking sources, over the
-  session. The Graph page gives the same, minute by minute (24 hours kept in memory).
+  session. The Graph page gives the same over a sliding window: every 5 s, the attacking sources of the last
+  60 s (24 hours kept in memory).
 - From a URL: at most one download every 60 s. clone-DDOS lists are not downloaded by wallwatch: they are obtained
   by request from a registered machine (see DESIGN).
 

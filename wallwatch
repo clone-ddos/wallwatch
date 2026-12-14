@@ -331,7 +331,7 @@ class State:
         self.rate = deque(maxlen=120)           # (exact attempts per second)
         self.listen = listening(); self.fw = None; self.fw_pending = False; self.fw_sig0 = None; self.fw_changed = False; self.reload_fw(); self.local = local_addrs(); self.eph = eph_range(); self.peers = wg_peers(); self.ct = Conntrack()
         self.rxrate = 0; self.atrate = 0; self.feed = Feed(); self.covcache = None; self.peak = (0, 0)
-        self.eff = deque(maxlen=24 * 60); self.eff_next = (int(time.time()) // EFF_STEP + 1) * EFF_STEP
+        self.eff = deque(maxlen=24 * 3600 // EFF_STEP); self.eff_next = (int(time.time()) // EFF_STEP + 1) * EFF_STEP
         self.trusted = Feed(); self.trusted_mt = None; self.load_trusted()
 
     def reload_fw(self):
@@ -503,14 +503,15 @@ def tick(sock, st):
     eff_snapshot(st)
 
 
-EFF_STEP = 60          # one point of the effectiveness graph per minute
+EFF_STEP = 5           # one point of the effectiveness graph every 5 seconds...
+EFF_WIN = 60           # ...counting the attacking sources of the last 60 s (sliding window: moves often, stays representative)
 
 
 def eff_snapshot(st, now=None):
-    # every EFF_STEP: attacking sources active during the step, and how many of them are in the loaded list
+    # every EFF_STEP: attacking sources active during the last EFF_WIN seconds, and how many are in the loaded list
     now = now or time.time()
     if now < st.eff_next: return
-    t0 = st.eff_next - EFF_STEP; n = hit = 0
+    t0 = st.eff_next - EFF_WIN; n = hit = 0
     for ip, s in st.src.items():
         if s.last < t0 or private(ip): continue
         if st.kind(s, now, ip)[0] in NOT_ATTACK: continue
@@ -532,7 +533,7 @@ def eff_graph(st, width=60, height=8):
             else: line.append(('  ', ''))
         if row == height: line.append((f' {top}', 'dim'))
         o.append(line)
-    lab = '  ' + ''.join((time.strftime('%H:%M', time.localtime(t)).ljust(10) if i % 5 == 0 else '') for i, (t, _, _, _) in enumerate(pts))
+    lab = '  ' + ''.join((time.strftime('%H:%M:%S', time.localtime(t)).ljust(10) if i % 5 == 0 else '') for i, (t, _, _, _) in enumerate(pts))
     o.append([(lab, 'dim')])
     cum = [p[3] for p in pts if p[3] is not None]
     if cum: o.append([(T(f'  taux cumulé : {cum[0]:.0f} % → {cum[-1]:.0f} %', f'  cumulative rate: {cum[0]:.0f} % → {cum[-1]:.0f} %'), 'dim'), ('   ' + spark([int(x) for x in cum], width), 'title')])
@@ -698,10 +699,10 @@ def rows_feed(st, show_priv):
 def rows_graph(st, width, height):
     o = []
     if not st.feed.n:
-        o.append([(T('Aucune liste chargée : touche F (la page 4 montre ensuite son efficacité minute par minute).',
-                     'No list loaded: key F (page 4 then shows its effectiveness minute by minute).'), 'dim')])
-    o.append([(T('Sources attaquantes par minute : vert = IP malveillante connue, jaune = inconnues',
-                 'Attacking sources per minute: green = known malicious IP, yellow = unknown'), 'title')])
+        o.append([(T('Aucune liste chargée : touche F (la page 4 montre ensuite son efficacité, mise à jour toutes les 5 s).',
+                     'No list loaded: key F (page 4 then shows its effectiveness, updated every 5 s).'), 'dim')])
+    o.append([(T('Sources attaquantes de la dernière minute, toutes les 5 s : vert = IP malveillante connue, jaune = inconnues',
+                 'Attacking sources of the last minute, every 5 s: green = known malicious IP, yellow = unknown'), 'title')])
     o.append([])
     o += eff_graph(st, max(10, (width - 10) // 2), max(4, height - 8))
     return o
@@ -1123,8 +1124,8 @@ def help_lines():
            '  Hits / known / %        same in attempts (a very active source weighs more)'), ''),
         (T('  attaques (hors usage)   total sans « usage du service », « pair de tunnel » et « confiance » : le chiffre qui compte',
            '  attacks (not service use)  total without "service use", "tunnel peer" and "trusted": the figure that matters'), ''),
-        (T('  page 4 : sources attaquantes par minute, vert = IP malveillante connue, jaune = inconnues',
-           '  page 4: attacking sources per minute, green = known malicious IP, yellow = unknown'), ''), ('', ''),
+        (T('  page 4 : sources attaquantes de la dernière minute (fenêtre glissante, un point toutes les 5 s), vert = IP malveillante connue, jaune = inconnues',
+           '  page 4: attacking sources of the last minute (sliding window, one point every 5 s), green = known malicious IP, yellow = unknown'), ''), ('', ''),
         (T('Type', 'Kind'), 'title'),
         (T('  inondation        ≥ 100 tentatives/s depuis la source (sur 10 s)', '  flood             ≥ 100 attempts/s from the source (over 10 s)'), ''),
         (T('  balayage          ≥ 10 ports différents', '  port scan         ≥ 10 different ports'), ''),

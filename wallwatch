@@ -870,8 +870,8 @@ def ui(scr, holder=None):
             try: k = ord(KEYPAD.get(curses.keyname(k).decode(), '')) if KEYPAD.get(curses.keyname(k).decode()) else k
             except (ValueError, TypeError): pass
         if k in (ord('q'), ord('Q')):   # confirm: quitting ends the capture and its counts cannot be recovered
-            put(h - 1, 0, T(" Quitter wallwatch ? L'activité observée depuis le lancement sera perdue (seul un bilan s'affiche).  O / Q = oui · autre touche = non",
-                            ' Quit wallwatch? The activity observed since start will be lost (only a summary is printed).  Y / Q = yes · any other key = no').ljust(w), A['bad'] | curses.A_REVERSE)
+            put(h - 1, 0, T(" Quitter wallwatch ? L'activité en cours sera close (un bilan s'affiche).  O / Q = oui · autre touche = non",
+                            ' Quit wallwatch? The current activity will be closed (a summary is printed).  Y / Q = yes · any other key = no').ljust(w), A['bad'] | curses.A_REVERSE)
             scr.refresh(); scr.timeout(-1)
             try: c = scr.getch()
             finally: scr.timeout(100)

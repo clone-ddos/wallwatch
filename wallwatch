@@ -17,10 +17,10 @@
 #  wallwatch --once 30       watch 30 s, print the summary, quit
 #  wallwatch --lang fr|en    language (default: English)
 # =============================================================================
-import bisect, ctypes, ipaddress, os, re, select, shutil, socket, struct, subprocess, sys, threading, time, urllib.request
+import bisect, ctypes, functools, ipaddress, os, re, select, shutil, socket, struct, subprocess, sys, threading, time, urllib.request
 from collections import Counter, deque
 
-VERSION = '1.0.1'   # 1.0.x: x = number of updates published since 1.0.0
+VERSION = '1.0.2'   # 1.0.x: x = number of updates published since 1.0.0
 
 
 def _build():
@@ -510,7 +510,9 @@ def in_view(ip, lan):
     return private(ip) == bool(lan)
 
 
+@functools.lru_cache(maxsize=1 << 17)
 def private(ip):
+    # cached: called for every (port, source) pair when the Ports page or the statistics are built (1.0.2)
     try: return not ipaddress.ip_address(ip).is_global
     except ValueError: return True
 
@@ -636,10 +638,36 @@ def rows_sources(st, sort, show_private, flt, known=0):
 
 
 def rows_ports(st, show_private, flt, known=0):
-    key = (int(time.time()), show_private, flt, len(st.port_n), known, st.feed.at)
+    # rebuilt every second; every 5 s once more than 5 000 ports were hit (after hours of scans nearly every port is,
+    # and one rebuild then costs about a second) (1.0.2)
+    step = 1 if len(st.port_src) < 5000 else 5
+    key = (int(time.time() / step), show_private, flt, known, st.feed.at)
     if getattr(st, 'portcache', None) and st.portcache[0] == key: return st.portcache[1]
     r = _rows_ports(st, show_private, flt, known); st.portcache = (key, r)
     return r
+
+
+_SERVICES = None
+
+
+def service_name(port, proto):
+    # Service name of a port, read ONCE from /etc/services. socket.getservbyport() reads that file again on every
+    # call (~0.5 ms): after a long session every port is hit, and the Ports page or the final statistics took
+    # minutes (1.0.1, 21 h on a probe: ~75 000 ports, about 2 min to print the statistics).
+    global _SERVICES
+    if proto == 'icmp': return 'echo'
+    if _SERVICES is None:
+        _SERVICES = {}
+        try:
+            with open('/etc/services', errors='replace') as f:
+                for line in f:
+                    w = line.split('#', 1)[0].split()
+                    if len(w) >= 2 and '/' in w[1]:
+                        num, pr = w[1].split('/', 1)
+                        if num.isdigit(): _SERVICES.setdefault((int(num), pr.lower()), w[0])
+        except OSError:
+            pass
+    return _SERVICES.get((port, proto), '')
 
 
 def _rows_ports(st, show_private, flt, known=0):
@@ -654,8 +682,7 @@ def _rows_ports(st, show_private, flt, known=0):
     lines = []
     for n, proto, port, srcs in rows:
         inside = bool(show_private)
-        try: svc = socket.getservbyport(port, proto) if proto != 'icmp' else 'echo'
-        except OSError: svc = ''
+        svc = service_name(port, proto)
         tgt, tst = st.target(proto, port, inside)
         pname = 'ping' if proto == 'icmp' else f'{port}/{proto}'
         dist = T('  ← distribué', '  ← distributed') if len(srcs) >= 20 else ''

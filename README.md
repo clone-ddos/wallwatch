@@ -82,16 +82,20 @@ other questions and work well alongside it:
 
 ## Install
 
-It is one file. Copy `wallwatch` from this repository to the server, then:
+It is one file. Download the latest release on the server, then:
 
 ```
+curl -fsSLo wallwatch https://github.com/clone-ddos/wallwatch/releases/latest/download/wallwatch
+sha256sum wallwatch        # the first 7 characters are the build shown on the release page
 install -m 755 wallwatch /usr/local/bin/wallwatch
 wallwatch --check
 wallwatch
 ```
 
-To update later: `wallwatch --update URL --user NAME` (password asked), or put `URL=` and `USER=` (or `TOKEN=`) in
-`/etc/wallwatch/update.conf` and run `wallwatch --update`; or copy the file again.
+Every version is listed on the [releases page](https://github.com/clone-ddos/wallwatch/releases), with its build.
+
+To update later: download the file again; or put `URL=` (and, for a private copy of the repository, `USER=` or
+`TOKEN=`) in `/etc/wallwatch/update.conf` and run `wallwatch --update`.
 The header shows a build fingerprint (start of the file's SHA-256): two copies show the same one only if they are
 identical, so you always know which version runs.
 

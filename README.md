@@ -155,6 +155,8 @@ keeps up over time.
 **When quitting (`Q`)**, wallwatch prints a summary of the session: period, totals, peak, kinds, list coverage, most
 active sources and ports. It is printed only, never saved.
 
+![Session statistics](docs/screenshots/summary.png)
+
 Help (`H`) and about (`A`) screens:
 
 ![Help](docs/screenshots/help.png)

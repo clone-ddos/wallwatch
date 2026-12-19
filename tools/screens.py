@@ -4,7 +4,8 @@
 # Anonymised for publication: host name replaced, last byte of every IPv4 address masked, IPv6 shortened; our own
 # machines (trusted list, tunnel peers, private addresses) left out, and so are the sources and ports that would reveal
 # this server's own services (a listening port outside the common public ones, PUBLIC_OK).
-#   tools/screens.py SECONDS OUTDIR
+#   tools/screens.py SECONDS OUTDIR [pages]
+#   SCREENS_HTML_ONLY=1 tools/screens.py ...   keeps the HTML pages and skips the PNG (render them on another machine)
 import html, importlib.machinery, importlib.util, os, re, socket, subprocess, sys, time
 
 secs, out = int(sys.argv[1]), os.path.abspath(sys.argv[2])
@@ -85,6 +86,7 @@ for name, lines in frames.items():
            'pre{margin:0;padding:14px 16px;font:14px/1.25 "DejaVu Sans Mono",monospace;color:#e4e4e4;white-space:pre}</style></head>'
            '<body><pre>' + '\n'.join(lines) + '</pre></body></html>')
     hp = os.path.join(out, name + '.html'); open(hp, 'w').write(doc)
+    if os.environ.get('SCREENS_HTML_ONLY'): continue    # collect on one server, render elsewhere (no browser needed here)
     subprocess.run(['/usr/local/bin/chromium-shot', f'--window-size={W * 85 // 10 + 40},{H * 18 + 30}',
                     '--screenshot=' + os.path.join(out, name + '.png'), 'file://' + hp], check=False,
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

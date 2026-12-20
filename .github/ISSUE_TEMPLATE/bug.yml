@@ -1,0 +1,35 @@
+name: Bug report
+description: wallwatch shows something wrong, crashes or does not start.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        A security problem? Do not open a public issue: see SECURITY.md (private vulnerability reporting).
+        Before sending, remove anything that identifies your servers (addresses, host names).
+  - type: input
+    id: version
+    attributes:
+      label: Version and build
+      description: Output of `wallwatch --version`.
+      placeholder: 1.0.2 (build 5254522)
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Linux distribution and Python version
+      placeholder: AlmaLinux 10.1, Python 3.12
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What you ran, what you expected, what you saw
+    validations:
+      required: true
+  - type: textarea
+    id: check
+    attributes:
+      label: Output of `wallwatch --check`
+      render: text

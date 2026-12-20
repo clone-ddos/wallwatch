@@ -86,7 +86,8 @@ It is one file. Download the latest release on the server, then:
 
 ```
 curl -fsSLo wallwatch https://github.com/clone-ddos/wallwatch/releases/latest/download/wallwatch
-sha256sum wallwatch        # the first 7 characters are the build shown on the release page
+curl -fsSLo SHA256SUMS https://github.com/clone-ddos/wallwatch/releases/latest/download/SHA256SUMS
+sha256sum -c SHA256SUMS    # must print "wallwatch: OK"; the first 7 characters are the build
 install -m 755 wallwatch /usr/local/bin/wallwatch
 wallwatch --check
 wallwatch

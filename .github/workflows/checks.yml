@@ -1,0 +1,37 @@
+name: checks
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  compile:
+    # wallwatch supports Python 3.6 and later: compile it with every version.
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.6", "3.7", "3.8", "3.9", "3.10", "3.11", "3.12", "3.13"]
+    container: python:${{ matrix.python }}-slim
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile
+        run: python -c "import py_compile; py_compile.compile('wallwatch', doraise=True)"
+      - name: Standard library only
+        run: python wallwatch --version
+
+  no-secrets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Secrets in the whole history (gitleaks)
+        run: >
+          docker run --rm -v "$PWD:/repo" --entrypoint sh zricethezav/gitleaks:latest
+          -c 'git config --global --add safe.directory /repo && gitleaks git /repo --redact --no-banner'
+      - name: No addresses or internal host names in the files
+        run: python3 .github/no-addresses.py

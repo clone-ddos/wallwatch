@@ -1,0 +1,19 @@
+name: Idea or question
+description: A line you did not understand, a case wallwatch misses, an improvement.
+labels: [idea]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Real cases help most: "I saw this line, I did not understand it". Remove anything that identifies your servers.
+  - type: textarea
+    id: case
+    attributes:
+      label: The case
+      description: What you saw or what you need, and why.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version and build (`wallwatch --version`)

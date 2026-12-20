@@ -1,0 +1,16 @@
+name: cla-trigger
+
+# Runs on every pull request, with no rights and without the pull request code: it only starts the workflow "cla"
+# (event workflow_run), which runs from main and sets the status "cla". GitHub blocks pull_request_target on public
+# repositories by default, hence these two steps.
+on:
+  pull_request:
+    types: [opened, reopened, synchronize]
+
+permissions: {}
+
+jobs:
+  trigger:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "Contributor agreement check requested for this pull request."

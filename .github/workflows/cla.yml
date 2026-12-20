@@ -1,10 +1,12 @@
 name: cla
 
-# Contributor agreement (CLA.md): see .github/cla.js. pull_request_target and issue_comment run the version of this
-# workflow and of cla.js from main, never code from the pull request (the checkout below is the base branch).
+# Contributor agreement (CLA.md): see .github/cla.js. workflow_run (after cla-trigger, on each pull request) and
+# issue_comment run the version of this workflow and of cla.js from main, never code from the pull request (the
+# checkout below is the default branch).
 on:
-  pull_request_target:
-    types: [opened, reopened, synchronize]
+  workflow_run:
+    workflows: [cla-trigger]
+    types: [completed]
   issue_comment:
     types: [created]
 
@@ -20,7 +22,7 @@ concurrency:
 
 jobs:
   cla:
-    if: github.event_name == 'pull_request_target' || github.event.issue.pull_request
+    if: github.event_name == 'workflow_run' || github.event.issue.pull_request
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1, base branch

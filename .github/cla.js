@@ -1,4 +1,4 @@
-// Contributor agreement check (CLA.md), run by .github/workflows/cla.yml.
+// Contributor agreement check (CLA.md), run by .github/workflows/cla.yml (after cla-trigger.yml, or on a comment).
 //
 // For each pull request: every author of its commits (and the person who opened it) must have signed CLA.md, by
 // posting the sentence below as a comment on a pull request. Signatures are kept in the branch "cla-signatures"
@@ -15,7 +15,19 @@ const norm = s => (s || '').trim().replace(/\s+/g, ' ').replace(/\.$/, '').toLow
 module.exports = async ({ github, context, core }) => {
   const { owner, repo } = context.repo;
   let number;
-  if (context.eventName === 'pull_request_target') number = context.payload.pull_request.number;
+  if (context.eventName === 'workflow_run') {
+    // Started by the workflow "cla-trigger" (event pull_request, no rights). For a fork, workflow_run.pull_requests is
+    // empty: find the open pull request whose head is the commit that was checked.
+    const run = context.payload.workflow_run;
+    const listed = (run.pull_requests || []).find(p => p.head && p.head.sha === run.head_sha);
+    if (listed) number = listed.number;
+    else {
+      const open = await github.paginate(github.rest.pulls.list, { owner, repo, state: 'open', per_page: 100 });
+      const pr = open.find(p => p.head.sha === run.head_sha);
+      if (!pr) return;
+      number = pr.number;
+    }
+  }
   else if (context.eventName === 'issue_comment' && context.payload.issue.pull_request) number = context.payload.issue.number;
   else return;
 

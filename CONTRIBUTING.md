@@ -1,6 +1,6 @@
 # Contributing to wallwatch
 
-Thank you for your interest in wallwatch.
+Thank you for your interest in wallwatch (test).
 
 ## What is welcome today
 

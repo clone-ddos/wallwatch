@@ -1,6 +1,8 @@
 # Contributing to wallwatch
 
-Thank you for your interest in wallwatch (test).
+Thank you for your interest in wallwatch (test 2).
+
+Everyone taking part (issues, pull requests, comments) follows the [code of conduct](CODE_OF_CONDUCT.md).
 
 ## What is welcome today
 

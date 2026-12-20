@@ -171,6 +171,7 @@ machines removed) by `tools/screens.py`.
 - [Design](docs/DESIGN.md): why it is built this way.
 - [Contributing](CONTRIBUTING.md): bug reports, ideas and pull requests welcome; pull requests need the [contributor agreement](CLA.md).
 - [Security](SECURITY.md): how to report a vulnerability privately.
+- [Code of conduct](CODE_OF_CONDUCT.md): Contributor Covenant 2.1; problems are reported privately.
 - Website: https://tools.clone-ddos.org/wallwatch/ (what each screen means, and what to do about it).
 
 ## Origin

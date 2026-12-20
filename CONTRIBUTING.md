@@ -2,6 +2,8 @@
 
 Thank you for your interest in wallwatch.
 
+Everyone taking part (issues, pull requests, comments) follows the [code of conduct](CODE_OF_CONDUCT.md).
+
 ## What is welcome today
 
 - **Bug reports**: open an issue. Say what you ran (`wallwatch --version` gives the version and the build), on which

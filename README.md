@@ -169,7 +169,7 @@ machines removed) by `tools/screens.py`.
 
 - [How it works](docs/HOW-IT-WORKS.md): what is counted, how kinds and targets are decided, the address list, limits.
 - [Design](docs/DESIGN.md): why it is built this way.
-- [Contributing](CONTRIBUTING.md): bug reports and ideas welcome; code contributions not open yet.
+- [Contributing](CONTRIBUTING.md): bug reports, ideas and pull requests welcome; pull requests need the [contributor agreement](CLA.md).
 - [Security](SECURITY.md): how to report a vulnerability privately.
 - Website: https://tools.clone-ddos.org/wallwatch/ (what each screen means, and what to do about it).
 

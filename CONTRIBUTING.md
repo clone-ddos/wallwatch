@@ -9,13 +9,20 @@ Thank you for your interest in wallwatch.
 - **Ideas and questions**: open an issue too. Real cases are the most useful: "I saw this line, I did not understand it".
 - **Security problems**: never in a public issue. See [SECURITY.md](SECURITY.md).
 
-## Code contributions: not accepted yet
+## Code contributions
 
-Pull requests are **not accepted for now**. A contributor agreement (CLA) must be in place first, so that every
-contribution can be used under clear terms; it is being prepared. Until then, pull requests will be closed without
-being merged. Please describe the change you have in mind in an issue instead: it may be taken up by the maintainers.
+Pull requests are welcome, under the [contributor agreement](CLA.md) (CLA). You keep the ownership of your work and give
+AIC Ingénierie a license to use it, including in other editions of wallwatch.
 
-This page will say when code contributions open, and how.
+1. For anything more than a small fix, open an issue first and describe the change: it saves work on both sides.
+2. Open your pull request. A check named **cla** tells you whether every author has signed.
+3. If not, read [CLA.md](CLA.md), then post this comment on the pull request, exactly:
+
+       I have read the wallwatch CLA and I agree to it.
+
+   You sign once, for all your contributions. Every commit must be linked to a GitHub account (commit e-mail address
+   added to the account), and every author of the commits signs.
+4. A maintainer reviews the pull request. Changes that break the rules below are not merged.
 
 ## What wallwatch will stay
 

@@ -1,4 +1,11 @@
-**Pull requests are not accepted yet.** A contributor agreement (CLA) must be in place first: until then, pull
-requests are closed without being merged. See [CONTRIBUTING.md](../CONTRIBUTING.md).
+<!-- Thank you. Before review, every author of this pull request signs the contributor agreement (CLA.md):
+     read it, then post this comment, exactly:  I have read the wallwatch CLA and I agree to it.
+     The check "cla" says whether it is done. See CONTRIBUTING.md. -->
 
-Please describe the change you have in mind in an issue instead: the maintainers may take it up.
+**What this changes, and why** (link the issue if there is one):
+
+
+**How you tested it** (distribution, Python version, `wallwatch --check`, …):
+
+
+- [ ] Still one file, Python standard library only, read only (nothing written, nothing sent).

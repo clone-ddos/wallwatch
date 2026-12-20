@@ -2,6 +2,7 @@ name: checks
 
 on:
   push:
+    branches: [main]   # not the branch cla-signatures (signature records only)
   pull_request:
 
 permissions:
